@@ -315,7 +315,7 @@ void Logger::finish_logging() {
   writeSummary(m_log_files.back(), m_log_array);
 
   m_log_array.clear();
-#ifdef __linux__
+#ifndef _WIN32
   control_client_check(m_control, global_control_client, m_device_name);
   const char * cmd = "LoggingFinished";
   control_send(global_control_client, cmd, strlen(cmd), 0, 0);
