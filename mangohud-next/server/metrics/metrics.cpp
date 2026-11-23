@@ -195,6 +195,9 @@ void Metrics::update() {
         for (auto& [k, v] : ram_metrics)
             new_metrics["RAM"][to_uppercase(k)] = {v, "GiB"};
 
+        if (auto ram_temp = get_ram_temp())
+            new_metrics["RAM"]["TEMP"] = {*ram_temp, "°C"};
+
         {
             std::lock_guard lock(m);
             new_metrics.swap(metrics);

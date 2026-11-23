@@ -1,8 +1,14 @@
 #include <map>
+#include <algorithm>
+#include <cmath>
+#include <optional>
+#include <vector>
 #include <fstream>
+#include <filesystem>
 #include <unistd.h>
 #include "spdlog/spdlog.h"
 #include "memory.hpp"
+#include "../common/helpers.hpp"
 
 std::map<std::string, float> get_ram_info() {
     std::map<std::string, float> ret = {
@@ -76,4 +82,38 @@ std::map<std::string, float> get_process_memory(pid_t pid)
     ret["virtual"]  = meminfo[0];
 
     return ret;
+}
+
+std::optional<int> get_ram_temp()
+{
+    // each DDR5 module has its own spd5118 sensor, report the hottest one
+    static const std::vector<std::string> sensors = [] {
+        std::vector<std::string> ret;
+        std::error_code ec;
+
+        for (const auto& entry : std::filesystem::directory_iterator("/sys/class/hwmon", ec)) {
+            if (read_line(entry.path().string() + "/name") == "spd5118")
+                ret.push_back(entry.path().string() + "/temp1_input");
+        }
+
+        if (ret.empty())
+            SPDLOG_DEBUG("no spd5118 ram temperature sensors found");
+
+        return ret;
+    }();
+
+    std::optional<int> temp;
+
+    for (const auto& path : sensors) {
+        std::ifstream file(path);
+        int val;
+
+        if (file >> val)
+            temp = std::max(temp.value_or(val), val);
+    }
+
+    if (!temp)
+        return std::nullopt;
+
+    return std::round(*temp / 1000.f);
 }

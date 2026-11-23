@@ -187,7 +187,7 @@ Available metrics currently include:
 | `[GPU, index, KEY]` | `NAME`, `LOAD`, `VRAM_USED`, `GTT_USED`, `VRAM_TOTAL`, `VRAM_CLOCK`, `VRAM_TEMP`, `TEMP`, `JUNCTION_TEMP`, `CORE_CLOCK`, `VOLTAGE`, `POWER`, `POWER_LIMIT`, `FAN_SPEED`, `PROCESS_LOAD`, `PROCESS_VRAM_USED`, `PROCESS_GTT_USED` |
 | `[CPU, index, KEY]` | `LOAD`, `FREQ` |
 | `[CPU, KEY]` | `LOAD`, `MAX_LOAD`, `FREQ`, `TEMP`, `POWER`, `UNCORE_POWER` |
-| `[RAM, KEY]` | `USED`, `TOTAL`, `SWAP_USED` |
+| `[RAM, KEY]` | `USED`, `TOTAL`, `SWAP_USED`, `TEMP` |
 | `KEY` | `ENGINE_NAME`, `VULKAN_DRIVER`, `HDR`, `ANTI_LAG`, `RESOLUTION`, `FPS`, `FRAMETIME`, `FRAMETIME_MIN`, `FRAMETIME_MAX`, `FRAMETIMES`, `REFRESH_FPS`, `REFRESH_FRAMETIME`, `REFRESH_FRAMETIME_MIN`, `REFRESH_FRAMETIME_MAX`, `REFRESH_FRAMETIMES`, `APP_FPS`, `APP_FRAMETIME`, `APP_FRAMETIME_MIN`, `APP_FRAMETIME_MAX`, `APP_FRAMETIMES`, `HUD_FPS`, `HUD_FRAMETIME`, `HUD_FRAMETIME_MIN`, `HUD_FRAMETIME_MAX`, `HUD_FRAMETIMES` |
 
 `ANTI_LAG` reports `ON` or `OFF` from AMD Anti-Lag or NVIDIA Reflex low-latency
@@ -198,6 +198,9 @@ or the device IDs.
 
 `UNCORE_POWER` reports power from the RAPL domain named `uncore`. Its scope
 depends on the hardware; it should not be assumed to represent GPU-only power.
+
+`[RAM, TEMP]` is the hottest DDR5 module reported by the `spd5118` hwmon
+driver. It is left empty when no module has a readable sensor.
 
 `FRAMETIME_MIN` and `FRAMETIME_MAX` report the minimum and maximum frametime in
 milliseconds over the same roughly 500 ms sample window as `FPS` and `FRAMETIME`.
