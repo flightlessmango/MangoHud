@@ -50,7 +50,7 @@ The config file is watched while MangoHud Next is running. Changes are reloaded 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `font_size` | integer | `24` | HUD font size. Currently parsed by the config system for renderer use. |
-| `fps_limit` | number | `0` | FPS limit sent to connected clients. `0` disables the limiter. |
+| `fps_limit` | number | `0` | FPS limit sent to connected clients. `0` disables the limiter. Can be overridden at runtime; see [FPS Limit over D-Bus](#fps-limit-over-d-bus). |
 | `no_display` | boolean | `false` | Hide all HUD windows on the server. Recreate the buffer pool, publish transparent frames, then pause HUD rendering while metrics continue. |
 | `output` | string | `app` | `layer`: Wayland layer-shell; `app`: application Wayland subsurface; `inject`: graphics API injection. Plain X11 falls back to `inject`. Gamescope always uses `layer`. |
 
@@ -68,6 +68,22 @@ Toggle visibility (returns whether the HUD is now hidden):
 ```sh
 busctl --user call io.mangohud.socket /io/mangohud/socket io.mangohud.socket1 toggle_hud
 ```
+
+## FPS Limit over D-Bus
+
+Override `fps_limit` for all connected and future clients. `0` disables the limiter; negative and non-finite values are rejected:
+
+```sh
+busctl --user call io.mangohud.socket /io/mangohud/socket io.mangohud.socket1 set_fps_limit d 60
+```
+
+Go back to the config file's `fps_limit`:
+
+```sh
+busctl --user call io.mangohud.socket /io/mangohud/socket io.mangohud.socket1 reset_fps_limit
+```
+
+There is one override shared by all callers: the last `set_fps_limit` wins and any `reset_fps_limit` clears it. The override survives config reloads and lasts until it is reset or the server exits. With `--stop-on-idle`, which D-Bus activation and the systemd unit use, the server exits five seconds after its last client disconnects.
 
 ## Hud Windows
 

@@ -501,12 +501,13 @@ void Client::send_dmabuf_ipc(const std::vector<BufferSet>& buffers, uint32_t wid
 }
 
 void Client::send_config() {
-    const double fps_limit = server->config->get<double>("fps_limit");
     auto self = self_weak.lock();
     if (!self)
         return;
 
-    post([self, fps_limit]() {
+    post([self]() {
+        // Read when sending, so a queued older signal can't overwrite a newer limit.
+        const double fps_limit = self->server->config->fps_limit();
         sd_bus_message* msg = nullptr;
 
         int r = sd_bus_message_new_signal(self->bus, &msg, kObjPath, kIface, "config");

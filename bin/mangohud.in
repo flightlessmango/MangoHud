@@ -64,6 +64,23 @@ if [ "@mangohud_env@" = "MANGOHUD_NEXT" ]; then
             mangohud_next_dbus toggle_hud
             exit $?
             ;;
+        set_fps_limit)
+            if [ "$#" -ne 2 ]; then
+                printf 'Usage: %s set_fps_limit <fps>\n' "$0" >&2
+                exit 1
+            fi
+            # "--" keeps busctl from parsing negative values as options.
+            mangohud_next_dbus set_fps_limit d -- "$2"
+            exit $?
+            ;;
+        reset_fps_limit)
+            if [ "$#" -ne 1 ]; then
+                printf 'Usage: %s reset_fps_limit\n' "$0" >&2
+                exit 1
+            fi
+            mangohud_next_dbus reset_fps_limit
+            exit $?
+            ;;
         get_system|get_clients)
             mangohud_next_dbus "$1"
             exit $?

@@ -35,13 +35,7 @@ void MangoHudServer::loop(bool stop_on_idle) {
     while (!ipc->should_stop(stop_on_idle)) {
         if (config->maybe_reload_config()) {
             update_visibility();
-            std::vector<std::shared_ptr<Client>> clients;
-            {
-                std::lock_guard lock(ipc->clients_mtx);
-                clients = ipc->clients;
-            }
-            for (auto& client : clients)
-                client->send_config();
+            ipc->send_config();
         }
 
         sleep(1);

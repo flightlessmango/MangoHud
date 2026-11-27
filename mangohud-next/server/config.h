@@ -18,6 +18,9 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
+#include <limits>
+#include <mutex>
 #include <sys/stat.h>
 
 #ifdef Bool
@@ -46,6 +49,16 @@ public:
     std::mutex m;
     std::shared_ptr<HudConfig> hud;
     std::atomic<bool> hide_hud{false};
+    // Set over D-Bus; NaN means no override, so the config file's fps_limit applies.
+    std::atomic<double> fps_limit_override{std::numeric_limits<double>::quiet_NaN()};
+
+    double fps_limit() {
+        const double override_ = fps_limit_override.load();
+        if (!std::isnan(override_))
+            return override_;
+        std::lock_guard lock(m);
+        return get<double>("fps_limit");
+    }
 
     Config() {
         config_path = get_config_dir() + "/MangoHud/MangoHud.yml";

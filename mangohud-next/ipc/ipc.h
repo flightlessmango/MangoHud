@@ -35,6 +35,7 @@ public:
     bool should_stop(bool stop_on_idle);
     void record_server_request();
     void prune_clients();
+    void send_config();
     std::shared_ptr<Client> focused_client(std::string_view display);
     ~IPCServer();
 
@@ -63,4 +64,6 @@ private:
     static int on_get_system(sd_bus_message *m, void *userdata, sd_bus_error*);
     static int on_hide_hud(sd_bus_message *m, void *userdata, sd_bus_error*);
     static int on_toggle_hud(sd_bus_message *m, void *userdata, sd_bus_error*);
+    static int on_set_fps_limit(sd_bus_message *m, void *userdata, sd_bus_error*);
+    static int on_reset_fps_limit(sd_bus_message *m, void *userdata, sd_bus_error*);
 };

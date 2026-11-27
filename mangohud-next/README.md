@@ -27,6 +27,13 @@ Control HUD visibility:
 - `mangohud-next show_hud` shows the HUD.
 - `mangohud-next toggle_hud` toggles visibility and returns `b true` when hidden or `b false` when visible.
 
+Override the FPS limit of all clients:
+
+- `mangohud-next set_fps_limit 60` limits clients to 60 FPS. `0` disables the limiter.
+- `mangohud-next reset_fps_limit` goes back to `fps_limit` from the config file.
+
+The override lasts until it is reset or the server exits. The server started on demand exits five seconds after its last client disconnects, so set the limit while an application is running.
+
 ## Configuration
 
 Configuration is documented in [server/README.md](server/README.md).

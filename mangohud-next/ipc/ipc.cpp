@@ -1,5 +1,7 @@
 #include <cstdint>
 #include <algorithm>
+#include <cmath>
+#include <limits>
 #include <vector>
 #include <drm/drm_fourcc.h>
 #include <thread>
@@ -134,6 +136,11 @@ void IPCServer::prune_clients() {
     }
 }
 
+void IPCServer::send_config() {
+    for (const auto& client : snapshot(clients, clients_mtx))
+        client->send_config();
+}
+
 int IPCServer::on_request_fd(sd_bus_message *m, void *userdata, sd_bus_error *) {
     auto *self = static_cast<IPCServer *>(userdata);
 
@@ -247,6 +254,28 @@ int IPCServer::on_toggle_hud(sd_bus_message *m, void *userdata, sd_bus_error *) 
     return sd_bus_reply_method_return(m, "b", static_cast<int>(!previous));
 }
 
+int IPCServer::on_set_fps_limit(sd_bus_message *m, void *userdata, sd_bus_error *) {
+    auto *self = static_cast<IPCServer *>(userdata);
+    self->record_server_request();
+    double fps_limit = 0;
+    int r = sd_bus_message_read(m, "d", &fps_limit);
+    if (r <= 0)
+        return r < 0 ? r : -EINVAL;
+    if (!std::isfinite(fps_limit) || fps_limit < 0)
+        return -EINVAL;
+    self->server->config->fps_limit_override.store(fps_limit);
+    self->send_config();
+    return sd_bus_reply_method_return(m, "");
+}
+
+int IPCServer::on_reset_fps_limit(sd_bus_message *m, void *userdata, sd_bus_error *) {
+    auto *self = static_cast<IPCServer *>(userdata);
+    self->record_server_request();
+    self->server->config->fps_limit_override.store(std::numeric_limits<double>::quiet_NaN());
+    self->send_config();
+    return sd_bus_reply_method_return(m, "");
+}
+
 void IPCServer::dbus_thread() {
     static const sd_bus_vtable vtable[] = {
         SD_BUS_VTABLE_START(0),
@@ -256,6 +285,8 @@ void IPCServer::dbus_thread() {
         SD_BUS_METHOD("get_system", "", "s", IPCServer::on_get_system, SD_BUS_VTABLE_UNPRIVILEGED),
         SD_BUS_METHOD("hide_hud", "b", "", IPCServer::on_hide_hud, SD_BUS_VTABLE_UNPRIVILEGED),
         SD_BUS_METHOD("toggle_hud", "", "b", IPCServer::on_toggle_hud, SD_BUS_VTABLE_UNPRIVILEGED),
+        SD_BUS_METHOD("set_fps_limit", "d", "", IPCServer::on_set_fps_limit, SD_BUS_VTABLE_UNPRIVILEGED),
+        SD_BUS_METHOD("reset_fps_limit", "", "", IPCServer::on_reset_fps_limit, SD_BUS_VTABLE_UNPRIVILEGED),
         SD_BUS_VTABLE_END
     };
 
