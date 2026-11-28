@@ -49,7 +49,7 @@ std::vector<std::string> FDInfoBase::find_fds() {
     std::string dir = "/proc/" + std::to_string(pid) + "/fd";
     fs::path path = dir;
 
-    SPDLOG_DEBUG("fd_dir = {}", dir);
+    SPDLOG_TRACE("fd_dir = {}", dir);
 
     std::vector<std::string> fds;
 
@@ -119,7 +119,7 @@ void FDInfoBase::open_fds(const std::vector<std::string>& fds) {
         }
     }
 
-    SPDLOG_DEBUG("Received {} ids, opened {} unique ids", fds.size(), total);
+    SPDLOG_TRACE("Received {} ids, opened {} unique ids", fds.size(), total);
 }
 
 std::string FDInfoBase::get_card_node() {
