@@ -99,89 +99,7 @@ void Client::init(std::shared_ptr<Client>& shared) {
     setup_handshake("import_failed", &import_failed_slot,
                     &Client::on_import_failed, shared);
 
-    stop_eventfd = eventfd(0, EFD_CLOEXEC);
-    if (stop_eventfd < 0) { set_dead(); return; }
-
-    work_eventfd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
-    if (work_eventfd < 0) { set_dead(); return; }
-
-    event = nullptr;
-    int r = sd_event_new(&event);
-    if (r < 0) {
-        SPDLOG_ERROR("sd_event_new {} ({})", r, strerror(-r));
-        set_dead();
-        return;
-    }
-
-    r = sd_bus_attach_event(bus, event, 0);
-    if (r < 0) {
-        SPDLOG_ERROR("sd_bus_attach_event {} ({})", r, strerror(-r));
-        sd_event_unref(event);
-        event = nullptr;
-        set_dead();
-        return;
-    }
-
-    if (work_eventfd < 0) {
-        SPDLOG_ERROR("eventfd(work) failed ({})", strerror(errno));
-        set_dead();
-        return;
-    }
-
-    stop_src = nullptr;
-    auto* stop_weak = new std::weak_ptr<Client>(shared);
-    r = sd_event_add_io(event, &stop_src, stop_eventfd, EPOLLIN, &Client::on_stop_event, stop_weak);
-    if (r < 0) {
-        SPDLOG_ERROR("sd_event_add_io(stop_eventfd) {} ({})", r, strerror(-r));
-        sd_event_unref(event);
-        delete stop_weak;
-        event = nullptr;
-        set_dead();
-        return;
-    } else {
-        sd_event_source_set_destroy_callback(stop_src, [](void* p) {
-            delete static_cast<std::weak_ptr<Client>*>(p);
-        });
-    }
-
-    work_src = nullptr;
-    auto* work_weak = new std::weak_ptr<Client>(shared);
-    r = sd_event_add_io(event, &work_src, work_eventfd, EPOLLIN, &Client::on_work_event, work_weak);
-    if (r < 0) {
-        sd_event_unref(event);
-        event = nullptr;
-        delete work_weak;
-        SPDLOG_ERROR("sd_event_add_io(work_eventfd) {} ({})", r, strerror(-r));
-        set_dead();
-        return;
-    } else {
-        sd_event_source_set_destroy_callback(work_src, [](void* p) {
-            delete static_cast<std::weak_ptr<Client>*>(p);
-        });
-    }
-
     thread = std::thread([this] { dbus_thread(); });
-}
-
-int Client::on_stop_event(sd_event_source *s, int fd, uint32_t revents, void *userdata) {
-    (void)revents;
-    (void)userdata;
-
-    uint64_t v = 0;
-    for (;;) {
-        ssize_t n = read(fd, &v, sizeof(v));
-        if (n > 0) {
-            break;
-        }
-        if (n == -1 && errno == EINTR) {
-            continue;
-        }
-        break;
-    }
-
-    sd_event *e = sd_event_source_get_event(s);
-    sd_event_exit(e, 0);
-    return 0;
 }
 
 int Client::on_bus_disconnected(sd_bus_message *m, void *userdata, sd_bus_error *ret_error) {
@@ -198,9 +116,27 @@ int Client::on_bus_disconnected(sd_bus_message *m, void *userdata, sd_bus_error 
 void Client::dbus_thread() {
     pthread_setname_np(pthread_self(), ("c_dbus " + std::to_string(pid)).substr(0, 15).c_str());
 
-    int r = sd_event_loop(event);
-    if (r < 0 && !stop.load())
-        SPDLOG_ERROR("sd_event_loop {} ({})", r, strerror(-r));
+    while (!stop.load() && active.load()) {
+        int r;
+        do {
+            r = sd_bus_process(bus, nullptr);
+        } while (r > 0 && !stop.load() && active.load());
+        if (r < 0) {
+            SPDLOG_DEBUG("client bus processing failed: {} ({})", r, strerror(-r));
+            break;
+        }
+        if (stop.load() || !active.load())
+            break;
+        process_work();
+        if (stop.load() || !active.load())
+            break;
+        r = sd_bus_wait(bus, 10000);
+        if (r < 0 && r != -EINTR) {
+            SPDLOG_DEBUG("client bus wait failed: {} ({})", r, strerror(-r));
+            break;
+        }
+    }
+    set_dead();
 
     SPDLOG_DEBUG("dbus thread exited");
 }
@@ -613,31 +549,13 @@ void Client::set_dead() {
     active.store(false);
 }
 
-int Client::on_work_event(sd_event_source *s, int fd, uint32_t revents, void *userdata) {
-    auto* w = static_cast<std::weak_ptr<Client>*>(userdata);
-    auto self = w->lock();
-    if (!self)
-        return 0;
-    if (!self->active.load())
-        return 0;
-
-    uint64_t v = 0;
-    while (read(fd, &v, sizeof(v)) == sizeof(v)) {}
-
-    for (;;) {
-        std::packaged_task<void()> task;
-        {
-            std::lock_guard<std::mutex> lock(self->work_mtx);
-            if (self->work_q.empty())
-                return 0;
-
-            task = std::move(self->work_q.front());
-            self->work_q.pop();
-        }
+void Client::process_work() {
+    auto work = take(work_q, work_mtx);
+    while (!work.empty() && active.load() && !stop.load()) {
+        auto task = std::move(work.front());
+        work.pop();
         task();
     }
-
-    return 0;
 }
 
 Client::~Client() {
@@ -648,31 +566,12 @@ Client::~Client() {
     sd_bus_slot_unref(frame_slot);
     sd_bus_slot_unref(import_failed_slot);
 
-    sd_event_source_disable_unref(stop_src);
-    stop_src = nullptr;
-
-    sd_event_source_disable_unref(work_src);
-    work_src = nullptr;
-
-    sd_bus_detach_event(bus);
-
-    sd_event_unref(event);
-    event = nullptr;
-
     if (bus) {
         sd_bus_unref(bus);
         bus = nullptr;
     }
 
-    if (work_eventfd >= 0) {
-        close(work_eventfd);
-        work_eventfd = -1;
-    }
 
-    if (stop_eventfd >= 0) {
-        close(stop_eventfd);
-        stop_eventfd = -1;
-    }
 }
 
 void Client::stop_and_join() {
@@ -680,18 +579,6 @@ void Client::stop_and_join() {
         std::lock_guard lock(m);
         stop.store(true, std::memory_order_release);
     }
-    uint64_t one = 1;
-    for (;;) {
-        ssize_t n = write(stop_eventfd, &one, sizeof(one));
-        if (n == (ssize_t)sizeof(one)) {
-            break;
-        }
-        if (n < 0 && errno == EINTR) {
-            continue;
-        }
-        break;
-    }
-
     if (thread.joinable()) {
         thread.join();
     }

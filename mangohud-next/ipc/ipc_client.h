@@ -160,8 +160,6 @@ private:
     std::vector<std::string> focused_seats;
     std::mutex sync_mtx;
     std::chrono::steady_clock::time_point last_hud_frame{};
-    std::atomic<bool> stop_wait {false};
-    std::thread wait_thread;
 
     std::mutex bus_mtx;
     sd_bus* bus = nullptr;
@@ -171,15 +169,12 @@ private:
     sd_bus_slot* frame_slot = nullptr;
     sd_bus_slot* incompatible_slot = nullptr;
     sd_bus_slot* disconnected_slot = nullptr;
-    int wake_fd = -1;
     int socket_fd = -1;
     std::shared_ptr<spdlog::logger> logger;
     std::deque<ready_frame> frame_queue;
-    int work_eventfd = -1;
     std::mutex work_mtx;
     std::queue<std::packaged_task<void()>> work_q;
-    sd_event* event = nullptr;
-    sd_event_source* work_src = nullptr;
+    bool bus_failed = false;
     uint32_t resolution_width = 0;
     uint32_t resolution_height = 0;
     uint32_t sent_resolution_width = 0;
@@ -200,7 +195,7 @@ private:
     int push_queue();
     bool send_resolution_signal(uint32_t width, uint32_t height);
     int request_fd_from_server();
-    static int on_work_event(sd_event_source *s, int fd, uint32_t revents, void *userdata);
+    void process_work();
     template <class F>
     void post(F&& fn) {
         {
@@ -208,11 +203,7 @@ private:
             work_q.emplace(std::forward<F>(fn));
         }
 
-        uint64_t one = 1;
-        ssize_t n = write(work_eventfd, &one, sizeof(one));
-        (void)n;
     }
-    void sync_wait();
 };
 
 class spdlogSink final : public spdlog::sinks::base_sink<std::mutex>  {

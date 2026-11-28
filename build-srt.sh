@@ -28,7 +28,7 @@ dependencies() {
         }
 
         echo "# Checking Dependencies"
-        DEPS=(${LOCAL_CC}-multilib ${LOCAL_CXX}-multilib unzip)
+        DEPS=(${LOCAL_CC}-multilib ${LOCAL_CXX}-multilib unzip gperf)
         install
 
 

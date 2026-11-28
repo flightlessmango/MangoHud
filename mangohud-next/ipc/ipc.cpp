@@ -1,3 +1,4 @@
+#include <signal.h>
 #include <cstdint>
 #include <algorithm>
 #include <vector>
@@ -163,19 +164,10 @@ int IPCServer::on_request_fd(sd_bus_message *m, void *userdata, sd_bus_error *) 
         return r;
     }
 
-    int server_fd2 = dup(server_fd);
-    if (server_fd2 < 0) {
-        sd_bus_unref(client_bus);
-        close(server_fd);
-        close(client_fd);
-        return -errno;
-    }
-
-    r = sd_bus_set_fd(client_bus, server_fd, server_fd2);
+    r = sd_bus_set_fd(client_bus, server_fd, server_fd);
     if (r < 0) {
         sd_bus_unref(client_bus);
         close(server_fd);
-        close(server_fd2);
         close(client_fd);
         return r;
     }
@@ -184,7 +176,6 @@ int IPCServer::on_request_fd(sd_bus_message *m, void *userdata, sd_bus_error *) 
     if (r < 0) {
         sd_bus_unref(client_bus);
         close(client_fd);
-        close(server_fd);
         return r;
     }
 

@@ -29,6 +29,14 @@ Container snapshot(const Container& source, Mutex& mutex) {
     return source;
 }
 
+template <typename Container, typename Mutex>
+Container take(Container& source, Mutex& mutex) {
+    Container result;
+    std::lock_guard lock(mutex);
+    result.swap(source);
+    return result;
+}
+
 class unique_fd {
 public:
     unique_fd() = default;

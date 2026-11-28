@@ -33,14 +33,13 @@ IPCClient::IPCClient(Backend api_) : api(api_){
         display = std::getenv("WAYLAND_DISPLAY");
     if (display && *display)
         waylandDisplay = display;
-    wake_fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
-    work_eventfd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
 }
 
 void IPCClient::start(int image_count) {
     if (thread.joinable())
         return;
 
+    quit.store(false);
     buffer_size = image_count;
     thread = std::thread([this] { bus_thread(); });
 }
@@ -73,7 +72,7 @@ int IPCClient::on_incompatible(sd_bus_message* m, void* userdata, sd_bus_error*)
     SPDLOG_ERROR("IPC ABI mismatch. Restart game/client and server.");
     self->connected.store(false);
     self->quit.store(true);
-    sd_event_exit(self->event, 0);
+    self->bus_failed = true;
     return 0;
 }
 
@@ -83,7 +82,7 @@ int IPCClient::on_bus_disconnected(sd_bus_message* m, void* userdata, sd_bus_err
     auto* self = static_cast<IPCClient*>(userdata);
     SPDLOG_DEBUG("IPC server disconnected");
     self->connected.store(false);
-    sd_event_exit(self->event, 0);
+    self->bus_failed = true;
     return 0;
 }
 
@@ -163,11 +162,6 @@ int IPCClient::on_dmabuf(sd_bus_message* m, void* userdata, sd_bus_error*) {
 }
 
 void IPCClient::disconnect_bus() {
-    if (work_src) {
-        sd_event_source_unref(work_src);
-        work_src = nullptr;
-    }
-
     if (dmabuf_slot) {
         sd_bus_slot_unref(dmabuf_slot);
         dmabuf_slot = nullptr;
@@ -192,11 +186,6 @@ void IPCClient::disconnect_bus() {
     if (bus) {
         sd_bus_flush_close_unref(bus);
         bus = nullptr;
-    }
-
-    if (event) {
-        sd_event_unref(event);
-        event = nullptr;
     }
 }
 
@@ -293,28 +282,7 @@ bool IPCClient::connect_bus() {
         return false;
     }
 
-    r = sd_event_new(&event);
-    if (r < 0) {
-        SPDLOG_ERROR("sd_event_new {} ({})", r, strerror(-r));
-        return false;
-    }
-
-    r = sd_bus_attach_event(b, event, 0);
-    if (r < 0) {
-        SPDLOG_ERROR("sd_bus_attach_event {} ({})", r, strerror(-r));
-        sd_event_unref(event);
-        event = nullptr;
-        return false;
-    }
-
-    r = sd_event_add_io(event, &work_src, work_eventfd, EPOLLIN, &IPCClient::on_work_event, this);
-    if (r < 0) {
-        sd_event_unref(event);
-        event = nullptr;
-        SPDLOG_ERROR("sd_event_add_io(work_eventfd) {} ({})", r, strerror(-r));
-        return false;
-    }
-
+    bus_failed = false;
     bus = b;
     return true;
 }
@@ -322,19 +290,32 @@ bool IPCClient::connect_bus() {
 void IPCClient::run_bus() {
     using Clock = std::chrono::steady_clock;
     auto next_flush = Clock::now();
-    while (!quit.load() && sd_event_get_state(event) != SD_EVENT_FINISHED) {
-        // Focus and samples must not depend on receiving rendered HUD frames.
-        // A posted flush wakes this loop itself; only schedule one per interval.
+    while (!quit.load() && !bus_failed) {
+        int r;
+        do {
+            r = sd_bus_process(bus, nullptr);
+        } while (r > 0 && !quit.load() && !bus_failed);
+        if (r < 0) {
+            SPDLOG_DEBUG("sd_bus_process {} ({})", r, strerror(-r));
+            break;
+        }
+        if (quit.load() || bus_failed)
+            break;
         const auto now = Clock::now();
         if (now >= next_flush) {
             push_queue();
             next_flush = now + std::chrono::milliseconds(10);
         }
-        const auto timeout = std::chrono::duration_cast<std::chrono::microseconds>(next_flush - now);
-        int r = sd_event_run(event, timeout.count());
-        if (r < 0) {
+        process_work();
+        if (quit.load() || bus_failed)
+            break;
+        const auto remaining = next_flush - Clock::now();
+        const auto timeout = std::max<int64_t>(0,
+            std::chrono::ceil<std::chrono::microseconds>(remaining).count());
+        r = sd_bus_wait(bus, static_cast<uint64_t>(timeout));
+        if (r < 0 && r != -EINTR) {
             if (!quit.load())
-                SPDLOG_ERROR("sd_event_run {} ({})", r, strerror(-r));
+                SPDLOG_ERROR("IPC wait failed: {}", strerror(-r));
             break;
         }
     }
@@ -342,13 +323,13 @@ void IPCClient::run_bus() {
 
 void IPCClient::bus_thread() {
     pthread_setname_np(pthread_self(), "mangohud_dbus");
-    quit.store(false);
     while (!quit.load()) {
         connected.store(false);
         disconnect_bus();
 
         if (!connect_bus()) {
-            sleep(1);
+            for (int i = 0; i < 100 && !quit.load(); ++i)
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
             continue;
         }
 
@@ -368,8 +349,6 @@ void IPCClient::bus_thread() {
 
 void IPCClient::stop() {
     quit.store(true);
-    stop_wait.store(true);
-    sd_event_exit(event, 0);
     if (thread.joinable()) thread.join();
 }
 
@@ -576,7 +555,7 @@ int IPCClient::push_queue() {
         if (r < 0) {
             SPDLOG_ERROR("push_queue: sd_bus_send {} ({})", r, strerror(-r));
             sd_bus_message_unref(m);
-            sd_event_exit(event, 0);
+            bus_failed = true;
             return r;
         }
 
@@ -661,7 +640,7 @@ void IPCClient::send_spdlog(const int level, const char* file, const int line, c
         }
 
         if (r < 0) {
-            sd_event_exit(event, 0);
+            bus_failed = true;
             return;
         }
     });
@@ -687,36 +666,18 @@ void IPCClient::send_import_failed() {
         );
         if (r < 0) {
             SPDLOG_ERROR("send_import_failed {} ({})", r, strerror(-r));
-            sd_event_exit(event, 0);
+            bus_failed = true;
         }
     });
 }
 
-int IPCClient::on_work_event(sd_event_source *s, int fd, uint32_t revents, void *userdata) {
-    auto* self = static_cast<IPCClient*>(userdata);
-    if (!self)
-        return 0;
-
-    if (self->quit.load())
-        return 0;
-
-    uint64_t v = 0;
-    while (read(fd, &v, sizeof(v)) == sizeof(v)) {}
-
-    for (;;) {
-        std::packaged_task<void()> task;
-        {
-            std::lock_guard<std::mutex> lock(self->work_mtx);
-            if (self->work_q.empty())
-                return 0;
-
-            task = std::move(self->work_q.front());
-            self->work_q.pop();
-        }
+void IPCClient::process_work() {
+    auto work = take(work_q, work_mtx);
+    while (!work.empty() && !quit.load() && !bus_failed) {
+        auto task = std::move(work.front());
+        work.pop();
         task();
     }
-
-    return 0;
 }
 
 unique_fd IPCClient::export_dmabuf_sync_file(int dmabuf_fd, bool write)

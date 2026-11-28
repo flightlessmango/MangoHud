@@ -37,6 +37,7 @@ lib32-mangohud*.tar.*
 *.app
 
 # subprojects
+subprojects/basu/
 subprojects/packagecache/
 subprojects/Vulkan-Headers-*/
 subprojects/Vulkan-Utility-Libraries-*/
