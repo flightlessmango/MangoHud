@@ -33,15 +33,8 @@ ImFont* Font::add_font(float font_size) {
     font_atlas->AddFontFromMemoryCompressedBase85TTF(
         forkawesome_compressed_data_base85, font_size, &merge_config, fk_ranges);
 
-    //add fontawesome linux distro icons missing from forkawesome
-    static const ImWchar distro_ranges[] = {
-        0xe62b, 0xe62b, // opensuse
-        0xf789, 0xf789, // centos
-        0xf798, 0xf798, // fedora
-        0xf7bc, 0xf7bc, // redhat
-        0xf7df, 0xf7df, // ubuntu
-        0,
-    };
+    //add font-logos for distros etc.
+    static const ImWchar distro_ranges[] = {0xe000, 0xe085, 0};
     font_atlas->AddFontFromMemoryCompressedTTF(distro_icons_compressed_data,
         distro_icons_compressed_size,
         font_size,
