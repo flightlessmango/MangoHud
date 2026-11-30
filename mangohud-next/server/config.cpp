@@ -372,12 +372,12 @@ static bool parse_table_node(hudTable& table, YAML::Node table_node, int font_si
                     ic.text = std::string(icon);
                     ic.color = cell["color"] ? cell["color"].as<std::string>() : default_cell_color;
                     ic.style = parse_cell_style(cell);
+                    parsed_row.push_back(Cell{ic});
+                    append_colspan_placeholders(parsed_row, ic.style);
+                    continue;
                 } else {
-                    SPDLOG_WARN("unknown icon name '{}'", icon_name);  // logs the actual name
+                    SPDLOG_WARN("unknown icon name '{}'", icon_name);
                 }
-                parsed_row.push_back(Cell{ic});
-                append_colspan_placeholders(parsed_row, ic.style);
-                continue;
             }
         }
 
