@@ -33,6 +33,33 @@ GPUS::GPUS(const overlay_params* early_params) {
 
     // Now process the sorted GPU entries
     uint8_t idx = 0, total_active = 0;
+    const auto add_gpu = [&](const std::string& node_name, uint32_t vendor_id,
+                             uint32_t device_id, const std::string& address,
+                             const std::string& driver) {
+        auto ptr = std::make_shared<GPU>(node_name, vendor_id, device_id, address.c_str(), driver);
+
+        if (params->gpu_list.size() == 1 && params->gpu_list[0] == idx)
+            ptr->is_active = true;
+
+        ++idx;
+        if (!params->pci_dev.empty() && address == params->pci_dev)
+            ptr->is_active = true;
+
+        available_gpus.emplace_back(ptr);
+
+        SPDLOG_DEBUG(
+            "GPU Found: node_name: {}, driver: {}, vendor_id: {:x} device_id: {:x} pci_dev: {}",
+            node_name, driver, vendor_id, device_id, address
+        );
+
+        if (ptr->is_active) {
+            SPDLOG_DEBUG(
+                "Set {} as active GPU (driver={} id={:x}:{:x} pci_dev={})",
+                node_name, driver, vendor_id, device_id, address
+            );
+            total_active++;
+        }
+    };
 
     for (const auto& node_name : gpu_entries) {
         const std::string driver = get_driver(node_name);
@@ -57,7 +84,6 @@ GPUS::GPUS(const overlay_params* early_params) {
 
         std::string path = "/sys/class/drm/" + node_name;
         std::string device_address = get_pci_device_address(path);  // Store the result
-        const char* pci_dev = device_address.c_str();
 
         uint32_t vendor_id = 0;
         uint32_t device_id = 0;
@@ -77,30 +103,53 @@ GPUS::GPUS(const overlay_params* early_params) {
             }
         }
 
-        std::shared_ptr<GPU> ptr =
-            std::make_shared<GPU>(node_name, vendor_id, device_id, pci_dev, driver);
+        add_gpu(node_name, vendor_id, device_id, device_address, driver);
+    }
 
-        if (params->gpu_list.size() == 1 && params->gpu_list[0] == idx++)
-            ptr->is_active = true;
+#ifdef HAVE_NVML
+    // An NVIDIA GPU can provide NVML metrics without a DRM render node.
+    const auto has_pci_device = [&](const std::string& address) {
+        return std::any_of(available_gpus.begin(), available_gpus.end(),
+            [&](const auto& gpu) { return gpu->pci_dev == address; });
+    };
+    const bool has_nvidia = std::any_of(available_gpus.begin(), available_gpus.end(),
+        [](const auto& gpu) { return gpu->vendor_id == 0x10de; });
+    if (!has_nvidia || (!params->pci_dev.empty() && !has_pci_device(params->pci_dev))) {
+        const std::string pci_devices = "/sys/bus/pci/devices";
+        std::set<std::string> pci_addresses;
+        iterator_ec.clear();
+        for (fs::directory_iterator it(pci_devices, iterator_ec), end;
+             !iterator_ec && it != end; it.increment(iterator_ec)) {
+            const auto address = it->path().filename().string();
+            if ((!has_nvidia || address == params->pci_dev) && !has_pci_device(address))
+                pci_addresses.insert(address);
+        }
 
-        if (!params->pci_dev.empty() && pci_dev == params->pci_dev)
-            ptr->is_active = true;
+        for (const auto& address : pci_addresses) {
+            const auto path = pci_devices + "/" + address;
+            if (read_line(path + "/vendor") != "0x10de")
+                continue;
 
-        available_gpus.emplace_back(ptr);
+            const auto pci_class = read_line(path + "/class");
+            if (pci_class != "0x030000" && pci_class != "0x030200")
+                continue;
 
-        SPDLOG_DEBUG(
-            "GPU Found: node_name: {}, driver: {}, vendor_id: {:x} device_id: {:x} pci_dev: {}",
-            node_name, driver, vendor_id, device_id, pci_dev
-        );
+            const auto driver = fs::read_symlink(path + "/driver", ec).filename().string();
+            if (ec || driver != "nvidia")
+                continue;
 
-        if (ptr->is_active) {
-            SPDLOG_DEBUG(
-                "Set {} as active GPU (driver={} id={:x}:{:x} pci_dev={})",
-                node_name, driver, vendor_id, device_id, pci_dev
-            );
-            total_active++;
+            uint32_t device_id;
+            try {
+                device_id = std::stoul(read_line(path + "/device"), nullptr, 16);
+            } catch (...) {
+                SPDLOG_ERROR("stoul failed on: {}", path + "/device");
+                continue;
+            }
+
+            add_gpu("", 0x10de, device_id, address, driver);
         }
     }
+#endif
 
     if (total_active < 2)
         return;
