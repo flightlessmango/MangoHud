@@ -168,6 +168,25 @@ static MetricRef parse_value(const YAML::Node& v) {
     throw std::runtime_error("value must be scalar or sequence");
 }
 
+static GraphSeries parse_graph_series(const YAML::Node& node) {
+    if (!node.IsMap() || !node["metric"])
+        throw std::runtime_error("graph series must contain a metric");
+
+    GraphSeries series;
+    series.ref = parse_value(node["metric"]);
+
+    if (node["label"])
+        series.label = node["label"].as<std::string>();
+
+    if (node["color"])
+        series.color = node["color"].as<std::string>();
+
+    if (node["fill"])
+        series.fill = node["fill"].as<bool>();
+
+    return series;
+}
+
 static ProgressBound parse_progress_bound(const YAML::Node& v, float fallback) {
     if (!v)
         return fallback;
@@ -281,7 +300,18 @@ static bool parse_table_node(hudTable& table, YAML::Node table_node, int font_si
         std::vector<MaybeCell> parsed_row;
         if (row.IsMap()) {
             GraphCell graph;
-            graph.ref = parse_value(row["graph"]);
+            const auto graph_node = row["graph"];
+
+            if (graph_node.IsSequence() &&
+                graph_node.size() > 0 &&
+                graph_node[0].IsMap()) {
+
+                for (const auto& series_node : graph_node)
+                    graph.series.push_back(parse_graph_series(series_node));
+
+                } else {
+                    graph.ref = parse_value(graph_node);
+                }
 
             if (row["min"])
                 graph.min = row["min"].as<float>();

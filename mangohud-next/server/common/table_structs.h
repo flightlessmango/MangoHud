@@ -75,16 +75,28 @@ struct FormatCell {
     CellStyle style;
 };
 
+struct GraphSeries {
+    MetricRef ref;
+
+    std::string label;
+    std::string color;
+    bool fill = false;
+
+    std::vector<float> data;
+    std::vector<float> timestamps;
+    ImVec4 vec{};
+};
+
 struct GraphCell {
     MetricRef ref;
 
-    // Configuration
+    std::vector<GraphSeries> series;
+
     std::optional<float> min;
     std::optional<float> max;
     int height = 50;
     CellStyle style;
 
-    // Resolved metric history
     std::vector<float> data;
     std::vector<float> timestamps;
     ImVec4 vec{};

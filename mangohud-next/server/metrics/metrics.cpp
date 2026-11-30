@@ -650,41 +650,92 @@ void Metrics::assign_values(hudTable* t, pid_t pid, hudTable* render_table) {
         if (row.graph) {
             GraphCell graph = *row.graph;
 
-            Metric metric = get(
-                graph.ref.a.c_str(), graph.ref.b.c_str(), pid);
+            if (!graph.series.empty()) {
+                // First collect the history for every configured series.
+                std::vector<MetricHistory> histories(graph.series.size());
 
-            // Existing vector-based metrics, such as FRAMETIMES.
-            if (metric.val &&
-                std::holds_alternative<std::vector<float>>(*metric.val)) {
-                graph.data = std::get<std::vector<float>>(*metric.val);
-                } else {
-                    // Historical scalar metrics.
-                    MetricHistory history = get_history(
-                        graph.ref.a.c_str(), graph.ref.b.c_str(), pid);
+                std::optional<std::chrono::steady_clock::time_point> origin;
 
-                    if (!history.empty()) {
-                        const auto origin = history.front().timestamp;
+                for (std::size_t i = 0; i < graph.series.size(); ++i) {
+                    auto& series = graph.series[i];
 
-                        graph.data.reserve(history.size());
-                        graph.timestamps.reserve(history.size());
+                    if (!series.color.empty())
+                        series.vec = color.get(series.color);
 
-                        for (const auto& sample : history) {
-                            graph.data.push_back(static_cast<float>(sample.value));
+                    histories[i] = get_history(
+                        series.ref.a.c_str(),
+                                               series.ref.b.c_str(),
+                                               pid);
 
-                            const auto elapsed =
-                            std::chrono::duration<float, std::milli>(
-                                sample.timestamp - origin).count();
+                    if (!histories[i].empty()) {
+                        const auto first = histories[i].front().timestamp;
 
-                                graph.timestamps.push_back(elapsed);
-                        }
+                        if (!origin || first < *origin)
+                            origin = first;
                     }
                 }
 
-                render_table->rows.push_back(HudTableRow{
-                    .cells = {},
-                    .graph = std::move(graph),
-                });
-                continue;
+                // Resolve samples using one shared time origin.
+                if (origin) {
+                    for (std::size_t i = 0; i < graph.series.size(); ++i) {
+                        auto& series = graph.series[i];
+
+                        const auto& history = histories[i];
+
+                        series.data.reserve(history.size());
+                        series.timestamps.reserve(history.size());
+
+                        for (const auto& sample : history) {
+                            series.data.push_back(
+                                static_cast<float>(sample.value));
+
+                            const auto elapsed =
+                            std::chrono::duration<float, std::milli>(
+                                sample.timestamp - *origin).count();
+
+                                series.timestamps.push_back(elapsed);
+                        }
+                    }
+                }
+            } else {
+                // Existing single-series resolution.
+                Metric metric = get(
+                    graph.ref.a.c_str(), graph.ref.b.c_str(), pid);
+
+                // Existing vector-based metrics, such as FRAMETIMES.
+                if (metric.val &&
+                    std::holds_alternative<std::vector<float>>(*metric.val)) {
+                    graph.data = std::get<std::vector<float>>(*metric.val);
+                    } else {
+                        // Historical scalar metrics.
+                        MetricHistory history = get_history(
+                            graph.ref.a.c_str(), graph.ref.b.c_str(), pid);
+
+                        if (!history.empty()) {
+                            const auto origin = history.front().timestamp;
+
+                            graph.data.reserve(history.size());
+                            graph.timestamps.reserve(history.size());
+
+                            for (const auto& sample : history) {
+                                graph.data.push_back(
+                                    static_cast<float>(sample.value));
+
+                                const auto elapsed =
+                                std::chrono::duration<float, std::milli>(
+                                    sample.timestamp - origin).count();
+
+                                    graph.timestamps.push_back(elapsed);
+                            }
+                        }
+                    }
+            }
+
+            render_table->rows.push_back(HudTableRow{
+                .cells = {},
+                .graph = std::move(graph),
+            });
+            continue;
         }
 
         std::vector<MaybeCell> parsed_row;
