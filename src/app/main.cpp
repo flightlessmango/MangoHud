@@ -109,7 +109,7 @@ static bool mangoapp_paused = false;
 std::mutex mangoapp_m;
 std::condition_variable mangoapp_cv;
 static uint8_t raw_msg[1024] = {0};
-static uint32_t screenWidth, screenHeight;
+static std::atomic<uint32_t> screenWidth{0}, screenHeight{0};
 static std::atomic_bool g_x_dead{false};
 
 static int x_error_handler(Display* dpy, XErrorEvent* event) {
@@ -421,13 +421,13 @@ static void msg_read_thread(){
 
                     if (should_new_frame)
                     {
+                        screenWidth.store(mangoapp_v1->outputWidth);
+                        screenHeight.store(mangoapp_v1->outputHeight);
                         {
                             std::unique_lock<std::mutex> lk(mangoapp_m);
                             new_frame = true;
                         }
                         mangoapp_cv.notify_one();
-                        screenWidth = mangoapp_v1->outputWidth;
-                        screenHeight = mangoapp_v1->outputHeight;
                     }
                 }
             } else {
@@ -445,6 +445,8 @@ static const char *GamescopeOverlayProperty = "GAMESCOPE_EXTERNAL_OVERLAY";
 
 static GLFWwindow* init(const char* glsl_version){
     init_spdlog();
+    // Create hidden so gamescope sees the overlay properties when the window is first mapped.
+    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
     GLFWwindow *window = glfwCreateWindow(1280, 800, "mangoapp overlay window", NULL, NULL);
     Display *x11_display = glfwGetX11Display();
     Window x11_window = glfwGetX11Window(window);
@@ -461,7 +463,11 @@ static GLFWwindow* init(const char* glsl_version){
         Atom overlay_atom = XInternAtom (x11_display, GamescopeOverlayProperty, False);
         uint32_t value = 1;
         set_x_cardinal_property(x11_display, x11_window, overlay_atom, value);
+
+        Atom noFocusAtom = XInternAtom(x11_display, "GAMESCOPE_NO_FOCUS", False);
+        set_x_cardinal_property(x11_display, x11_window, noFocusAtom, value);
     }
+    glfwShowWindow(window);
 
     glfwMakeContextCurrent(window);
     glfwSwapInterval(1); // Enable vsync
@@ -507,14 +513,16 @@ static bool render(GLFWwindow* window, overlay_params& real_params) {
     render_imgui(sw_stats, real_params, window_size, true);
     get_atom_info();
     overlay_end_frame();
-    static bool window_size_changed = false;
     int w, h;
     glfwGetWindowSize(window, &w, &h);
-    window_size_changed = w != window_size.x || h != window_size.y;
-    if (real_params.enabled[OVERLAY_PARAM_ENABLED_horizontal])
-    // trying to reduce height will break direct scanout in some cases
-    // just leave it for now, we'll revisit it in server
-    glfwSetWindowSize(window, screenWidth, screenHeight);
+    const int target_w = static_cast<int>(screenWidth.load());
+    const int target_h = static_cast<int>(screenHeight.load());
+    bool window_size_changed = false;
+    // Match gamescope's output size (which can differ from Xwayland's root size when upscaling).
+    if (target_w > 0 && target_h > 0 && (w != target_w || h != target_h)) {
+        glfwSetWindowSize(window, target_w, target_h);
+        window_size_changed = true;
+    }
 
     ImGui::EndFrame();
 
@@ -585,11 +593,6 @@ int main(int, char**)
     std::thread(ctrl_thread).detach();
     const bool key_events = init_key_events();
     if (!logger) logger = std::make_unique<Logger>(&params);
-    if (!g_x_dead.load()) {
-        Atom noFocusAtom = XInternAtom(x11_display, "GAMESCOPE_NO_FOCUS", False);
-        uint32_t value = 1;
-        set_x_cardinal_property(x11_display, x11_window, noFocusAtom, value);
-    }
     // Main loop
     while (true){
         if (g_x_dead.load() || glfwWindowShouldClose(window))
@@ -599,10 +602,10 @@ int main(int, char**)
         check_keybinds(*real_params);
         if (!real_params->no_display){
             if (mangoapp_paused){
-                glfwShowWindow(window);
-                render(window, *real_params);
                 uint32_t value = 1;
                 set_x_cardinal_property(x11_display, x11_window, overlay_atom, value);
+                glfwShowWindow(window);
+                render(window, *real_params);
                 mangoapp_paused = false;
                 if (key_events)
                     select_key_events(false);
