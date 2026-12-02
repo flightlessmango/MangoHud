@@ -1,4 +1,4 @@
-subproject('basu', default_options: ['default_library=static', 'werror=false'])
+subproject('basu', default_options: ['default_library=static', 'werror=false', 'libcap=disabled'])
 sdbus_dep = dependency('basu')
 
 ipc_inc = include_directories('.')
