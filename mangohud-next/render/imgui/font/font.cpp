@@ -23,8 +23,16 @@ ImFont* Font::get(std::string_view path) {
 ImFont* Font::load(const std::string& path) {
     auto* atlas = ImGui::GetIO().Fonts;
     constexpr float reference_size = 24.0f;
+    static const ImWchar fk_ranges[] = {ICON_MIN_FK, ICON_MAX_FK, 0};
+        static const ImWchar distro_ranges[] = {0xe000, 0xe085, 0};
+        static const ImWchar exclude_ranges[] = {
+            0xe000, 0xe085,
+            ICON_MIN_FK, ICON_MAX_FK,
+            0
+        };
     ImFontConfig config{};
     config.Flags |= ImFontFlags_NoLoadError;
+    config.GlyphExcludeRanges = exclude_ranges;
     auto* font = path.empty()
         ? atlas->AddFontFromMemoryCompressedBase85TTF(
               GetDefaultCompressedFontDataTTFBase85(), reference_size)
@@ -37,11 +45,9 @@ ImFont* Font::load(const std::string& path) {
     ImFontConfig merge_config = {};
     merge_config.MergeMode = true;
     merge_config.GlyphMinAdvanceX = 13.0f;
-    static const ImWchar fk_ranges[] = {ICON_MIN_FK, ICON_MAX_FK, 0};
     atlas->AddFontFromMemoryCompressedBase85TTF(
         forkawesome_compressed_data_base85, reference_size, &merge_config, fk_ranges);
 
-    static const ImWchar distro_ranges[] = {0xe000, 0xe085, 0};
     atlas->AddFontFromMemoryCompressedTTF(distro_icons_compressed_data,
                                         distro_icons_compressed_size, reference_size,
                                         &merge_config, distro_ranges);
