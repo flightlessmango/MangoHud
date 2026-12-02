@@ -203,15 +203,15 @@ bool ImGuiCtx::draw(uint32_t w, uint32_t h, Resolution& size, BufferSet* buf, Ba
     }
 
     std::vector<HudWindow> windows;
+    std::string font_path;
     {
         std::lock_guard lock(hud_m);
         windows = hud->windows;
+        font_path = hud->font;
     }
     ImGui::SetCurrentContext(imgui);
     ImPlot::SetCurrentContext(implot);
     ImVec2 font_extent{};
-    for (auto& window : windows)
-        font_extent = ImMax(font_extent, prepare_hud_fonts(window.table, *fonts));
 
     ImGuiIO& io = ImGui::GetIO();
     io.DisplaySize = {float(w), float(h)};
@@ -226,7 +226,8 @@ bool ImGuiCtx::draw(uint32_t w, uint32_t h, Resolution& size, BufferSet* buf, Ba
     float max_y = 0.0f;
     for (std::size_t i = 0; i < windows.size(); i++) {
         HudWindow& window = windows[i];
-        const auto layout = layout_hud(window.table, *fonts);
+        const auto layout = layout_hud(window.table, *fonts, font_path);
+        font_extent = ImMax(font_extent, layout.font_extent);
         const uint32_t window_w = std::ceil(layout.size.x);
         const uint32_t window_h = std::ceil(layout.size.y);
         const std::string name = "HUD##" + std::to_string(i);

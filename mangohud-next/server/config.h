@@ -178,6 +178,7 @@ private:
 
     static inline const std::unordered_map<std::string_view, Spec> possible_ = {
         {"blacklist", Spec{StringList, std::vector<std::string>{}}},
+        {"font", Spec{String, std::string("default")}},
         {"font_size", Spec{Int, 24}},
         {"fps_limit", Spec{Double, 0.0}},
         {"no_display", Spec{Bool, false}},

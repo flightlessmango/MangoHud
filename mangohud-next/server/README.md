@@ -49,6 +49,7 @@ The config file is watched while MangoHud Next is running. Changes are reloaded 
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
+| `font` | string | `default` | Font-file path, or `default` for the bundled font. |
 | `font_size` | integer | `24` | HUD font size. Currently parsed by the config system for renderer use. |
 | `fps_limit` | number | `0` | FPS limit sent to connected clients. `0` disables the limiter. |
 | `no_display` | boolean | `false` | Hide all HUD windows on the server. Recreate the buffer pool, publish transparent frames, then pause HUD rendering while metrics continue. |
@@ -97,6 +98,7 @@ Each entry in `hud.windows` defines one hud window.
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
+| `font` | string | inherited | Override the global or parent table font. Icons remain available. |
 | `padding` | number | `0` | Default padding inside each cell, on all four sides. |
 | `col_gap` | number | `8` | Horizontal spacing between columns. |
 | `row_gap` | number | `-2` | Vertical spacing between rows. Negative values tighten rows. |

@@ -122,6 +122,7 @@ using Cell = std::variant<TextCell, ValueCell, FormatCell, GraphCell, ProgressCe
 using MaybeCell = std::optional<Cell>;
 
 struct hudTable {
+    std::string font;
     float padding = 0.0f;
     int cols = 0;
     int font_size = 24;
@@ -139,6 +140,7 @@ struct HudWindow {
 };
 
 struct HudConfig {
+    std::string font = "default";
     std::vector<HudWindow> windows;
 
     HudConfig() {

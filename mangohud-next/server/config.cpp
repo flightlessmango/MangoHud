@@ -53,6 +53,11 @@ static bool validate_table(const YAML::Node& table) {
         }
     }
 
+    if (const auto font = table["font"]; font && !font.IsScalar()) {
+        SPDLOG_ERROR("table font must be a string");
+        return false;
+    }
+
     const auto cols = table["cols"];
     if (cols && !cols.IsScalar()) {
         SPDLOG_ERROR("cols must be a scalar integer");
@@ -263,6 +268,7 @@ static bool parse_table_node(hudTable& table, YAML::Node table_node, int font_si
     YAML::Node rows = table_node["rows"];
     table.rows.clear();
     table.font_size = font_size;
+    table.font = table_node["font"] ? table_node["font"].as<std::string>() : std::string();
     std::size_t cols = 0;
     for (auto row : rows) {
         std::vector<MaybeCell> parsed_row;

@@ -425,6 +425,7 @@ void Metrics::populate_tables(const std::vector<std::shared_ptr<Client>>& client
             continue;
 
         HudConfig out;
+        out.font = cfg->get<std::string>("font");
         out.windows.clear();
         out.windows.reserve(local.windows.size());
 
@@ -442,6 +443,7 @@ void Metrics::populate_tables(const std::vector<std::shared_ptr<Client>>& client
 
 void Metrics::assign_values(hudTable* t, pid_t pid, hudTable* render_table) {
     render_table->rows.clear();
+    render_table->font = t->font;
     render_table->cols = t->cols;
     render_table->padding = t->padding;
     render_table->font_size = cfg->get<int>("font_size");

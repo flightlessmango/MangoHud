@@ -67,7 +67,8 @@ struct MeasuredCell {
 };
 
 static MeasuredCell measure_cell(const Cell& cell, int column, int cols, const hudTable& table,
-                                 Font& fonts, const std::vector<bool>& reserve_overrides) {
+                                 Font& fonts, ImFont* face, std::string_view font_path,
+                                 const std::vector<bool>& reserve_overrides) {
     MeasuredCell measured;
     measured.column = column;
     const auto& style = hud_cell_style(cell);
@@ -79,14 +80,14 @@ static MeasuredCell measure_cell(const Cell& cell, int column, int cols, const h
     measured.has_content = !style.background_color.empty() || style.separator ||
                            !style.separator_text.empty();
     if (!style.separator_text.empty() && column + measured.span < cols) {
-        auto* font = fonts.get(size);
+        auto* font = face;
         const auto bounds = text_bounds(style.separator_text, font, size);
         measured.layout.separator_text = HudText{style.separator_text, font, size,
                                                  {-bounds.Min.x, -bounds.Min.y},
                                                  style.separator_vec};
     }
     if (style.separator) {
-        const float height = font_bounds(fonts.get(size), size).GetHeight();
+        const float height = font_bounds(face, size).GetHeight();
         measured.layout.separator = ImRect(0, 0, 0, height);
     }
     if (const auto* text = std::get_if<TextCell>(&cell)) {
@@ -94,7 +95,7 @@ static MeasuredCell measure_cell(const Cell& cell, int column, int cols, const h
         if (!text->data.empty())
             measured.minimum = {100.0f, 50.0f};
         else {
-            auto* font = fonts.get(size);
+            auto* font = face;
             const auto reference = font_bounds(font, size);
             const auto value = text_bounds(text->text, font, size);
             measured.value_width =
@@ -109,7 +110,7 @@ static MeasuredCell measure_cell(const Cell& cell, int column, int cols, const h
                             text->vec});
             if (!text->unit.empty()) {
                 const float unit_size = text->unit == "%" ? size : size / 2.0f;
-                auto* unit_font = fonts.get(unit_size);
+                auto* unit_font = face;
                 const auto unit = text_bounds(text->unit, unit_font, unit_size);
                 const auto unit_reference = font_bounds(unit_font, unit_size);
                 measured.unit_width = unit.GetWidth();
@@ -144,7 +145,7 @@ static MeasuredCell measure_cell(const Cell& cell, int column, int cols, const h
         auto measure = [&](std::string_view text, bool emit) {
             float x = outline_space;
             auto append = [&](std::string_view run, float size) {
-                auto* font = fonts.get(size);
+                auto* font = face;
                 if (emit)
                     measured.layout.text.push_back(
                         {run,
@@ -166,7 +167,7 @@ static MeasuredCell measure_cell(const Cell& cell, int column, int cols, const h
         };
         measured.has_content = true;
         measured.text_size = {measure(progress->text, true),
-                              font_bounds(fonts.get(size), size).GetHeight() +
+                              font_bounds(face, size).GetHeight() +
                                   outline_space * 2.0f};
         measured.minimum = {
             std::max({100.0f, measured.text_size.x, measure(progress->layout_text, false)}),
@@ -174,7 +175,7 @@ static MeasuredCell measure_cell(const Cell& cell, int column, int cols, const h
         if (progress->text.empty() && progress->layout_text.empty())
             measured.minimum.y = std::max(6.0f, table.font_size * 0.6f);
     } else if (const auto* nested = std::get_if<TableCell>(&cell); nested && nested->table) {
-        measured.layout.nested = std::make_unique<HudLayout>(layout_hud(*nested->table, fonts));
+        measured.layout.nested = std::make_unique<HudLayout>(layout_hud(*nested->table, fonts, font_path));
         measured.minimum = measured.layout.nested->size;
         for (const auto& row : measured.layout.nested->rows)
             measured.has_content |= row.bounds.GetWidth() > 0.0f;
@@ -225,25 +226,9 @@ const CellStyle& hud_cell_style(const Cell& cell) {
     return *std::visit([](const auto& value) -> const CellStyle* { return &value.style; }, cell);
 }
 
-ImVec2 prepare_hud_fonts(const hudTable& table, Font& fonts) {
-    ImVec2 extent{};
-    for (const auto& row : table.rows)
-        for (const auto& cell : row) {
-            if (!cell)
-                continue;
-            const auto& style = hud_cell_style(*cell);
-            const float size =
-                style.font_size > 0.0f ? style.font_size : table.font_size * style.font_scale;
-            auto* font = fonts.get(size);
-            fonts.get(size / 2.0f);
-            extent = ImMax(extent, {font->GetFontBaked(size)->GetCharAdvance('0'), size});
-            if (const auto* nested = std::get_if<TableCell>(&*cell); nested && nested->table)
-                extent = ImMax(extent, prepare_hud_fonts(*nested->table, fonts));
-        }
-    return extent;
-}
-
-HudLayout layout_hud(const hudTable& table, Font& fonts) {
+HudLayout layout_hud(const hudTable& table, Font& fonts, std::string_view inherited_font) {
+    const std::string_view font_path = table.font.empty() ? inherited_font : table.font;
+    auto* face = fonts.get(font_path);
     HudLayout result;
     result.debug = table.debug_cell_boxes;
     result.trim_background = table.trim_background;
@@ -270,7 +255,7 @@ HudLayout layout_hud(const hudTable& table, Font& fonts) {
                 ++c;
                 continue;
             }
-            auto cell = measure_cell(*row[c], c, cols, table, fonts, reserve_overrides);
+            auto cell = measure_cell(*row[c], c, cols, table, fonts, face, font_path, reserve_overrides);
             if (cell.layout.separator_text) {
                 const auto& run = *cell.layout.separator_text;
                 auto& gap = gaps[c + cell.span - 1];
@@ -278,6 +263,12 @@ HudLayout layout_hud(const hudTable& table, Font& fonts) {
                                         outline_space * 2.0f);
             }
             const auto& style = hud_cell_style(*cell.layout.cell);
+            const float size = style.font_size > 0.0f ? style.font_size : table.font_size * style.font_scale;
+            auto* baked = face->GetFontBaked(size);
+            result.font_extent = ImMax(result.font_extent,
+                                       {baked->GetCharAdvance('0') * size / baked->Size, size});
+            if (cell.layout.nested)
+                result.font_extent = ImMax(result.font_extent, cell.layout.nested->font_extent);
             if (style.separator)
                 separator_widths[c + cell.span - 1] =
                     std::max(separator_widths[c + cell.span - 1],

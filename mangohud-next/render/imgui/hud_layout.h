@@ -39,11 +39,11 @@ struct HudRowLayout {
 
 struct HudLayout {
     ImVec2 size{};
+    ImVec2 font_extent{};
     std::vector<HudRowLayout> rows;
     bool debug = false;
     bool trim_background = false;
 };
 
 const CellStyle& hud_cell_style(const Cell& cell);
-ImVec2 prepare_hud_fonts(const hudTable& table, Font& fonts);
-HudLayout layout_hud(const hudTable& table, Font& fonts);
+HudLayout layout_hud(const hudTable& table, Font& fonts, std::string_view inherited_font = {});
