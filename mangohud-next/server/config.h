@@ -1,11 +1,14 @@
 #pragma once
 #include <string>
 #include <optional>
+#include <mutex>
+#include <shared_mutex>
 #include <variant>
 #include <vector>
 #include <unordered_set>
 #include <inttypes.h>
 #include <charconv>
+#include <cmath>
 #include <memory>
 #include <yaml-cpp/yaml.h>
 #include <unordered_map>
@@ -43,7 +46,7 @@ inline std::string get_config_dir() {
 
 class Config {
 public:
-    std::mutex m;
+    mutable std::shared_mutex m;
     std::shared_ptr<HudConfig> hud;
     std::atomic<bool> hide_hud{false};
 
@@ -57,26 +60,34 @@ public:
     bool inited = false;
 
     void update(YAML::Node doc) {
-        std::lock_guard lock(m);
-        for (const auto& [key, spec] : possible_)
-            options_[std::string(key)] = spec.val;
+        {
+            std::lock_guard lock(m);
+            for (const auto& [key, spec] : possible_)
+                options_[std::string(key)] = spec.val;
 
-        load_yaml(doc);
-        hide_hud.store(get<bool>("no_display"));
-        inited = true;
+            load_yaml(doc);
+            hide_hud.store(std::get<bool>(options_.at("no_display")));
+            inited = true;
+        }
     }
 
     template <class T>
-    const T& get(std::string_view key) const
+    T get(std::string_view key) const
     {
-        const Value& v = raw(key);
-        if (const T* p = std::get_if<T>(&v))
-        {
-            return *p;
+        std::shared_lock lock(m);
+        const auto it = options_.find(std::string(key));
+        if (it != options_.end()) {
+            if (const T* value = std::get_if<T>(&it->second))
+                return *value;
+            SPDLOG_ERROR("type mismatch for key: {}", key);
+        } else {
+            SPDLOG_ERROR("missing key: {}", key);
         }
 
-        SPDLOG_ERROR("type mismatch for key: {}", key);
-        std::terminate();
+        if (const auto spec = possible_.find(key); spec != possible_.end())
+            if (const T* value = std::get_if<T>(&spec->second.val))
+                return *value;
+        return T{};
     }
 
     bool is_blacklisted(std::string_view name) const
@@ -101,7 +112,7 @@ public:
                 continue;
 
             try {
-                auto value = to_value(spec.type, n);
+                auto value = to_value(spec, n);
                 if (value)
                     options_[std::string(key_sv)] = std::move(*value);
             } catch (const YAML::BadConversion&) {
@@ -125,6 +136,7 @@ public:
         return false;
     }
 
+    std::optional<std::string> set_option(std::string_view key, const std::string& text);
     void parse_table(std::string);
     bool parse_table_yaml(HudConfig& hud, YAML::Node doc);
 
@@ -173,27 +185,33 @@ private:
         {"remember_focus", Spec{Bool, false}},
     };
 
-    const Value& raw(std::string_view key) const
+    static std::optional<Value> to_value(const Spec& spec, const YAML::Node& n)
     {
-        auto it = options_.find(std::string(key));
-        if (it == options_.end()) {
-            SPDLOG_ERROR("missing key: {}", key);
-            std::terminate();
-        }
-
-        return it->second;
-    }
-
-    static std::optional<Value> to_value(Type type, const YAML::Node& n)
-    {
-        switch (type)
+        switch (spec.type)
         {
-        case Int:
-            return n.as<int>();
-        case Double:
-            return n.as<double>();
+        case Int: {
+            const int value = std::max(0, n.as<int>());
+            return value == 0 ? spec.val : Value{value};
+        }
+        case Double: {
+            const double value = n.as<double>();
+            if (!std::isfinite(value)) {
+                SPDLOG_ERROR("number must be finite");
+                return std::nullopt;
+            }
+            const double normalized = std::max(0.0, value);
+            return normalized == 0.0 ? spec.val : Value{normalized};
+        }
         case Bool:
-            return n.as<bool>();
+            if (n.IsScalar()) {
+                const auto& value = n.Scalar();
+                if (value == "true" || value == "1")
+                    return true;
+                if (value == "false" || value == "0")
+                    return false;
+            }
+            SPDLOG_ERROR("boolean must be true, false, 0, or 1");
+            return std::nullopt;
         case String:
             return n.as<std::string>();
         case StringList: {
@@ -203,7 +221,7 @@ private:
             return Value{std::move(*names)};
         }
         }
-        SPDLOG_ERROR("unhandled config type: {}", static_cast<int>(type));
+        SPDLOG_ERROR("unhandled config type: {}", static_cast<int>(spec.type));
         return std::nullopt;
     }
 

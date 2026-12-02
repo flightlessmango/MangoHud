@@ -44,6 +44,14 @@ if [ "@mangohud_env@" = "MANGOHUD_NEXT" ]; then
     }
 
     case "$1" in
+        set_option)
+            if [ "$#" -ne 3 ]; then
+                printf 'Usage: %s set_option <option> <value>\n' "$0" >&2
+                exit 1
+            fi
+            mangohud_next_dbus set_option ss "$2" "$3"
+            exit $?
+            ;;
         hide_hud|show_hud)
             if [ "$#" -ne 1 ]; then
                 printf 'Usage: %s %s\n' "$0" "$1" >&2

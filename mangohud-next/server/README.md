@@ -54,6 +54,18 @@ The config file is watched while MangoHud Next is running. Changes are reloaded 
 | `no_display` | boolean | `false` | Hide all HUD windows on the server. Recreate the buffer pool, publish transparent frames, then pause HUD rendering while metrics continue. |
 | `output` | string | `app` | `layer`: Wayland layer-shell; `app`: application Wayland subsurface; `inject`: graphics API injection. Plain X11 falls back to `inject`. Gamescope always uses `layer`. |
 
+## Runtime options
+
+```sh
+mangohud-next set_option fps_limit 60
+mangohud-next set_option no_display true
+mangohud-next set_option blacklist '[game.exe, another-game]'
+```
+
+Values follow the config option's type. Changes last until the config reloads
+or the server restarts. `blacklist` and `output` changes do not apply to active
+clients.
+
 ## HUD Visibility over D-Bus
 
 Hide or show the HUD while the server is running:

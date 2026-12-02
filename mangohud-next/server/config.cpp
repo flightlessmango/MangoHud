@@ -398,11 +398,39 @@ static bool parse_table_node(hudTable& table, YAML::Node table_node, int font_si
     return true;
 }
 
+std::optional<std::string> Config::set_option(std::string_view key, const std::string& text) {
+    const auto spec = possible_.find(key);
+    if (spec == possible_.end())
+        return "unknown option: " + std::string(key);
+    // TODO: Apply blacklist changes to running clients.
+    if (key == "output") {
+        // TODO: Support changing output mode for existing client surfaces.
+        return "output cannot be changed at runtime (yet)";
+    }
+
+    std::optional<Value> value;
+    try {
+        const auto node = spec->second.type == String ? YAML::Node(text) : YAML::Load(text);
+        value = to_value(spec->second, node);
+    } catch (const YAML::Exception&) {
+        return "invalid value for option: " + std::string(key);
+    }
+    if (!value)
+        return "invalid value for option: " + std::string(key);
+
+    {
+        std::lock_guard lock(m);
+        if (key == "no_display")
+            hide_hud.store(std::get<bool>(*value));
+        options_[std::string(key)] = std::move(*value);
+    }
+    return std::nullopt;
+}
+
 bool Config::parse_table_yaml(HudConfig& hud, YAML::Node doc) {
+    const int font_size = get<int>("font_size");
     std::lock_guard lock(m);
     hud.windows.clear();
-
-    const int font_size = get<int>("font_size");
     const auto hud_node = doc["hud"];
     if (hud_node) {
         for (const auto& window_node : hud_node["windows"]) {

@@ -410,7 +410,7 @@ void Metrics::populate_tables(const std::vector<std::shared_ptr<Client>>& client
 
     HudConfig local;
     {
-        std::lock_guard lock(cfg->m);
+        std::shared_lock lock(cfg->m);
         local = *cfg->hud;
     }
 
@@ -444,7 +444,7 @@ void Metrics::assign_values(hudTable* t, pid_t pid, hudTable* render_table) {
     render_table->rows.clear();
     render_table->cols = t->cols;
     render_table->padding = t->padding;
-    render_table->font_size = t->font_size;
+    render_table->font_size = cfg->get<int>("font_size");
     render_table->col_gap = t->col_gap;
     render_table->row_gap = t->row_gap;
     render_table->debug_cell_boxes = t->debug_cell_boxes;
