@@ -216,9 +216,11 @@ bool ImGuiCtx::draw(uint32_t w, uint32_t h, Resolution& size, BufferSet* buf, Ba
     ImGuiIO& io = ImGui::GetIO();
     io.DisplaySize = {float(w), float(h)};
 
-    ImGui::NewFrame();
     if (backend == Backend::EGL)
         ImGui_ImplOpenGL3_NewFrame();
+    else
+        ImGui_ImplVulkan_NewFrame();
+    ImGui::NewFrame();
 
     float max_x = 0.0f;
     float max_y = 0.0f;

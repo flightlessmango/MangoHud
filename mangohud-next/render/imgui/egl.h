@@ -39,10 +39,7 @@ public:
         style.WindowMinSize = ImVec2(4, 4);
 
         ImGui_ImplOpenGL3_Init("#version 130");
-        fonts = std::make_shared<Font>([] {
-            ImGui_ImplOpenGL3_DestroyFontsTexture();
-            ImGui_ImplOpenGL3_CreateFontsTexture();
-        });
+        fonts = std::make_shared<Font>();
     }
 
     ~ImGuiEGL() {

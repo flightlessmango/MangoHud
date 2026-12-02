@@ -52,7 +52,7 @@ ImFont* Font::get(float font_size) {
     const float size = std::max(1.0f, font_size);
 
     for (auto& entry : fonts)
-        if (entry.font && (same_font_size(entry.size, size) || same_font_size(entry.font->FontSize, size)))
+        if (entry.font && (same_font_size(entry.size, size) || same_font_size(entry.font->LegacySize, size)))
             return entry.font;
 
     if (ImGui::GetIO().Fonts->Locked) {
@@ -79,9 +79,9 @@ void Font::create_fonts() {
     SPDLOG_DEBUG(
         "created fonts atlas={} texid={} text_font={} text_font_atlas={}",
         fmt::ptr(font_atlas),
-        (uint64_t)(uintptr_t)font_atlas->TexID,
+        (uint64_t)(uintptr_t)font_atlas->TexRef.GetTexID(),
         fmt::ptr(text_font),
-        fmt::ptr(text_font ? text_font->ContainerAtlas : nullptr)
+        fmt::ptr(text_font ? text_font->OwnerAtlas : nullptr)
     );
 
    if (!text_font || !small_font) {

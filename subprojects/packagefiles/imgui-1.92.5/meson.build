@@ -2,7 +2,7 @@ project(
   'imgui',
   'cpp',
   license: 'MIT',
-  version: '1.91.6',
+  version: '1.92.5',
   meson_version: '>=0.50.0',
 )
 

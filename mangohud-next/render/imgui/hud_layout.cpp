@@ -12,7 +12,8 @@ constexpr float unit_gap = 1.0f;
 
 static ImRect glyph_bounds(std::string_view text, ImFont* font, float size) {
     ImRect bounds(FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX);
-    const float scale = size / font->FontSize;
+    auto* baked = font->GetFontBaked(size);
+    const float scale = size / baked->Size;
     float x = 0.0f, y = 0.0f;
     const char* p = text.data();
     const char* end = p + text.size();
@@ -27,7 +28,7 @@ static ImRect glyph_bounds(std::string_view text, ImFont* font, float size) {
             y += size;
             continue;
         }
-        const auto* glyph = font->FindGlyph(static_cast<ImWchar>(c));
+        const auto* glyph = baked->FindGlyph(static_cast<ImWchar>(c));
         if (!glyph)
             continue;
         if (glyph->Visible)
@@ -235,7 +236,7 @@ ImVec2 prepare_hud_fonts(const hudTable& table, Font& fonts) {
                 style.font_size > 0.0f ? style.font_size : table.font_size * style.font_scale;
             auto* font = fonts.get(size);
             fonts.get(size / 2.0f);
-            extent = ImMax(extent, {font->GetCharAdvance('0') * size / font->FontSize, size});
+            extent = ImMax(extent, {font->GetFontBaked(size)->GetCharAdvance('0'), size});
             if (const auto* nested = std::get_if<TableCell>(&*cell); nested && nested->table)
                 extent = ImMax(extent, prepare_hud_fonts(*nested->table, fonts));
         }

@@ -4,6 +4,7 @@
 #include <unordered_map>
 #include <array>
 
+#include "imgui.h"
 #include "vkroots.h"
 #include "mesa/os_time.h"
 #include "layer.h"

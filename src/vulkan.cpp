@@ -469,7 +469,6 @@ static struct swapchain_data *new_swapchain_data(VkSwapchainKHR swapchain,
    data->device = device_data;
    data->swapchain = swapchain;
    data->window_size = ImVec2(instance_data->params.width, instance_data->params.height);
-   data->font_atlas = IM_NEW(ImFontAtlas);
    map_object(HKEY(data->swapchain), data);
    return data;
 }
@@ -801,7 +800,7 @@ static void check_fonts(struct swapchain_data* data)
    if (params.font_params_hash != data->sw_stats.font_params_hash)
    {
       SPDLOG_DEBUG("Recreating font image");
-      VkDescriptorSet desc_set = (VkDescriptorSet)data->font_atlas->TexID;
+      VkDescriptorSet desc_set = (VkDescriptorSet)data->font_atlas->TexRef.GetTexID();
       create_fonts(data->font_atlas, instance_data->params, data->sw_stats.font_small, data->sw_stats.font_text, data->sw_stats.font_secondary);
       unsigned char* pixels;
       int width, height;
@@ -996,7 +995,7 @@ static struct overlay_draw *render_swapchain_display(struct swapchain_data *data
 #if 1 // disable if using >1 font textures
    VkDescriptorSet desc_set[1] = {
       //data->descriptor_set
-      reinterpret_cast<VkDescriptorSet>(data->font_atlas->TexID)
+      reinterpret_cast<VkDescriptorSet>(data->font_atlas->TexRef.GetTexID())
    };
    device_data->vtable.CmdBindDescriptorSets(draw->command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
                                              data->pipeline_layout, 0, 1, desc_set, 0, NULL);
@@ -1061,7 +1060,7 @@ static struct overlay_draw *render_swapchain_display(struct swapchain_data *data
          scissor.extent.height = (uint32_t)(pcmd->ClipRect.w - pcmd->ClipRect.y + 1); // FIXME: Why +1 here?
          device_data->vtable.CmdSetScissor(draw->command_buffer, 0, 1, &scissor);
 #if 0 //enable if using >1 font textures or use texture array
-         VkDescriptorSet desc_set[1] = { (VkDescriptorSet)pcmd->TextureId };
+         VkDescriptorSet desc_set[1] = { (VkDescriptorSet)pcmd->GetTexID() };
          device_data->vtable.CmdBindDescriptorSets(draw->command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
                                                    data->pipeline_layout, 0, 1, desc_set, 0, NULL);
 #endif
@@ -1389,9 +1388,10 @@ static void setup_swapchain_data(struct swapchain_data *data,
    data->surface = pCreateInfo->surface;
 
    if (!data->imgui_contexts.imgui)
-      data->imgui_contexts = create_imgui_contexts(data->font_atlas);
+      data->imgui_contexts = create_imgui_contexts();
    auto saved_imgui_contexts = get_current_imgui_contexts();
    make_imgui_contexts_current(data->imgui_contexts);
+   data->font_atlas = ImGui::GetIO().Fonts;
 
    ImGui::GetIO().IniFilename = NULL;
    ImGui::GetIO().DisplaySize = ImVec2((float)data->width, (float)data->height);
@@ -1555,7 +1555,6 @@ static void shutdown_swapchain_data(struct swapchain_data *data)
    device_data->vtable.DestroySampler(device_data->device, data->font_sampler, NULL);
    shutdown_swapchain_font(data);
 
-   IM_DELETE(data->font_atlas);
    destroy_imgui_contexts(data->imgui_contexts);
 }
 

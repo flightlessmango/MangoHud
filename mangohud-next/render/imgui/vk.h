@@ -35,6 +35,7 @@ public:
         style.WindowMinSize = ImVec2(4, 4);
 
         ImGui_ImplVulkan_InitInfo ii{};
+        ii.ApiVersion = VK_API_VERSION_1_3;
         ii.Instance = vk->instance;
         ii.PhysicalDevice = vk->physicalDevice;
         ii.Device = vk->device;
@@ -44,17 +45,15 @@ public:
 
         ii.MinImageCount = 256;
         ii.ImageCount = 256;
-        ii.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
+        ii.PipelineInfoMain.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
 
         ii.UseDynamicRendering = true;
-        ii.PipelineRenderingCreateInfo = VkPipelineRenderingCreateInfoKHR{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO_KHR};
-        ii.PipelineRenderingCreateInfo.colorAttachmentCount = 1;
-        ii.PipelineRenderingCreateInfo.pColorAttachmentFormats = &vk->fmt;
+        ii.PipelineInfoMain.PipelineRenderingCreateInfo = VkPipelineRenderingCreateInfoKHR{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO_KHR};
+        ii.PipelineInfoMain.PipelineRenderingCreateInfo.colorAttachmentCount = 1;
+        ii.PipelineInfoMain.PipelineRenderingCreateInfo.pColorAttachmentFormats = &vk->fmt;
 
         ImGui_ImplVulkan_Init(&ii);
-        fonts = std::make_shared<Font>([] {
-            ImGui_ImplVulkan_CreateFontsTexture();
-        });
+        fonts = std::make_shared<Font>();
     };
 
     std::mutex& mutex() {
