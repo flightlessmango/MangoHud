@@ -23,6 +23,7 @@ source=(
         "implot-0.16.zip::https://github.com/epezent/implot/archive/refs/tags/v0.16.zip"
         "implot_0.16-1_patch.zip::https://wrapdb.mesonbuild.com/v2/implot_0.16-1/get_patch"
         "wlr-protocols-bf4fc79abc359eea5a0edec0ac6d4a2b2955f82a.tar.gz::https://gitlab.freedesktop.org/wlroots/wlr-protocols/-/archive/bf4fc79abc359eea5a0edec0ac6d4a2b2955f82a/wlr-protocols-bf4fc79abc359eea5a0edec0ac6d4a2b2955f82a.tar.gz"
+        "basu::git+https://git.sr.ht/~emersion/basu#commit=315664a875ad37bd9cee75af00ab4d1d3edc105e"
         )
 
 sha256sums=(
@@ -38,6 +39,7 @@ sha256sums=(
             "24f772c688f6b8a6e19d7efc10e4923a04a915f13d487b08b83553aa62ae1708" # implot-0.16.zip
             "1c6b1462066a5452fa50c1da1dd47fed841f28232972c82d778f2962936568c7" # implot_0.16-1_patch.zip
             '9e0fd2be5ba7c84b81acdd086f84c2da2c2b5e4946a17bda3e9850c62e14057f' # wlr-protocols-bf4fc79abc359eea5a0edec0ac6d4a2b2955f82a.tar.gz
+            'SKIP' # basu
             )
 
 _build_args="-Dappend_libdir_mangohud=false -Dwith_xnvctrl=disabled -Dtests=disabled"
@@ -70,6 +72,8 @@ prepare() {
   ln -sv "$srcdir/implot-0.16" subprojects
   ln -sv "$srcdir/wlr-protocols-bf4fc79abc359eea5a0edec0ac6d4a2b2955f82a" subprojects
   cp -rvt "subprojects/wlr-protocols-bf4fc79abc359eea5a0edec0ac6d4a2b2955f82a" -- "subprojects/packagefiles/wlr-protocols/"*
+  ln -sv "$srcdir/basu" subprojects
+  patch -d "$srcdir/basu" -p1 --forward -i "$srcdir/mangohud/subprojects/packagefiles/basu-no-install.patch"
 }
 
 build() {
