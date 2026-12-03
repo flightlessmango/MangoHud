@@ -80,7 +80,7 @@ dependencies() {
                 break
             ;;
             *fedora*|*nobara*)
-                MANAGER_QUERY="dnf list installed"
+                MANAGER_QUERY="dnf list --installed"
                 MANAGER_INSTALL="dnf install"
                 DEPS="{${DEPS_FEDORA}}"
                 dep_install
