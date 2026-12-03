@@ -1,7 +1,7 @@
 # Maintainer: Simon Hallsten <flightlessmangoyt@gmail.com>
 
 pkgname=('mangohud' 'lib32-mangohud')
-pkgver=0.8.5.rc1.r26.g0047d655
+pkgver=0.8.5.rc1.r28.g1d4c2686
 pkgrel=1
 pkgdesc="Vulkan and OpenGL overlay to display performance information"
 arch=('x86_64')
@@ -53,26 +53,36 @@ prepare() {
   git config submodule.modules/minhook.url "$srcdir/mangohud-minhook"
   git -c protocol.file.allow=always submodule update
 
-  # meson subprojects
-  ln -sv "$srcdir/imgui-1.92.5" subprojects
-  cp -rvt "subprojects/imgui-1.92.5" -- "subprojects/packagefiles/imgui-1.92.5/"*
-  ln -sv "$srcdir/spdlog-1.14.1" subprojects
-  ln -sv "$srcdir/Vulkan-Headers-1.4.346" subprojects
-  cp -rvt "subprojects/Vulkan-Headers-1.4.346" -- "subprojects/packagefiles/vulkan-headers/"*
-  ln -sv "$srcdir/Vulkan-Utility-Libraries-1.4.346" subprojects
-  cp -rvt "subprojects/Vulkan-Utility-Libraries-1.4.346" -- "subprojects/packagefiles/vulkan-utility-libraries/"*
-  ln -sv "$srcdir/vkroots" subprojects
-  cp -rvt "subprojects/vkroots" -- "subprojects/packagefiles/vkroots/"*
-  git -C subprojects/vkroots apply "$PWD/subprojects/packagefiles/vkroots-shared-lock.patch" \
-    "$PWD/subprojects/packagefiles/vkroots-queue-flags.patch"
-  ln -sv "$srcdir/vk-bootstrap" subprojects
-  cp -rvt "subprojects/vk-bootstrap" -- "subprojects/packagefiles/vk-bootstrap/"*
-  ln -sv "$srcdir/implot-0.17" subprojects
-  cp -rvt "subprojects/implot-0.17" -- "subprojects/packagefiles/implot-0.17/"*
-  ln -sv "$srcdir/wlr-protocols-bf4fc79abc359eea5a0edec0ac6d4a2b2955f82a" subprojects
-  cp -rvt "subprojects/wlr-protocols-bf4fc79abc359eea5a0edec0ac6d4a2b2955f82a" -- "subprojects/packagefiles/wlr-protocols/"*
-  ln -sv "$srcdir/basu" subprojects
-  patch -d "$srcdir/basu" -p1 --forward -i "$srcdir/mangohud/subprojects/packagefiles/basu-no-install.patch"
+  #meson subprojects
+  local -a subprojects=(
+    "imgui-1.92.5::imgui-1.92.5"
+    "spdlog-1.14.1::"
+    "Vulkan-Headers-1.4.346::vulkan-headers"
+    "Vulkan-Utility-Libraries-1.4.346::vulkan-utility-libraries"
+    "vkroots::vkroots"
+    "vk-bootstrap::vk-bootstrap"
+    "implot-0.17::implot-0.17"
+    "wlr-protocols-bf4fc79abc359eea5a0edec0ac6d4a2b2955f82a::wlr-protocols"
+    "basu::"
+  )
+  local -a diff_files=(
+    "vkroots::vkroots-shared-lock.patch"
+    "vkroots::vkroots-queue-flags.patch"
+    "basu::basu-no-install.patch"
+  )
+  local _subproject _patch
+  for _patch in "${subprojects[@]}"; do
+    _subproject=${_patch%::*}
+    _patch=${_patch#*::}
+    ln -sv -- "$srcdir/$_subproject" subprojects
+    [ "$_patch" ] &&
+        cp -rvt "subprojects/$_subproject" -- "$srcdir/mangohud/subprojects/packagefiles/$_patch/"*
+  done
+  for _patch in "${diff_files[@]}"; do
+    _subproject=${_patch%::*}
+    _patch=${_patch#*::}
+    patch -p1 --forward -d "subprojects/$_subproject" -i "$srcdir/mangohud/subprojects/packagefiles/$_patch"
+  done
 }
 
 build() {
