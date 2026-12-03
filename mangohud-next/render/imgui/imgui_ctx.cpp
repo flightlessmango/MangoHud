@@ -33,6 +33,7 @@ static void draw_graph(const TextCell& cell, const ImRect& content, ImVec2 origi
         if (ImGui::BeginChild("graph", size, false,
                               ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground)) {
             ImPlot::PushStyleVar(ImPlotStyleVar_PlotPadding, {0, 0});
+            ImPlot::PushStyleVar(ImPlotStyleVar_PlotBorderSize, 0.0f);
             ImPlot::PushStyleColor(ImPlotCol_PlotBg, {0, 0, 0, 0});
             ImPlot::PushStyleColor(ImPlotCol_FrameBg, {0, 0, 0, 0});
             if (ImPlot::BeginPlot("frametimes", size,
@@ -48,7 +49,7 @@ static void draw_graph(const TextCell& cell, const ImRect& content, ImVec2 origi
                 ImPlot::EndPlot();
             }
             ImPlot::PopStyleColor(2);
-            ImPlot::PopStyleVar();
+            ImPlot::PopStyleVar(2);
         }
         ImGui::EndChild();
         ImGui::PopStyleVar();
