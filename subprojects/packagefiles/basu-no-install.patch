@@ -1,0 +1,39 @@
+--- a/meson.build
++++ b/meson.build
+@@ -313,14 +313,7 @@
+         dependencies : [threads,
+                         librt],
+         link_depends : libsystemd_sym,
+-        install : true)
+-
+-pkgconfig = import('pkgconfig')
+-pkgconfig.generate(libsystemd,
+-        version: meson.project_version(),
+-        filebase: meson.project_name(),
+-        name: meson.project_name(),
+-        description: 'basu library')
++        install : false)
+
+ exe = executable('basuctl',
+                  'src/busctl/busctl.c',
+@@ -329,7 +322,7 @@
+                  include_directories : includes,
+                  link_with : [libbasic,
+                               libsystemd],
+-                 install : true)
++                 install : false)
+
+ meson.override_dependency('basu', declare_dependency(
+   link_with : libsystemd,
+--- a/src/systemd/meson.build
++++ b/src/systemd/meson.build
+@@ -9,9 +9,3 @@
+
+ # https://github.com/mesonbuild/meson/issues/1633
+ systemd_headers = files(_systemd_headers)
+-
+-install_headers(
+-        systemd_headers,
+-        '_sd-common.h',
+-        subdir : 'basu')
+-
