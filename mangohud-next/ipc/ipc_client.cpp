@@ -322,7 +322,7 @@ void IPCClient::run_bus() {
         const auto remaining = next_flush - Clock::now();
         const auto timeout = std::max<int64_t>(0,
             std::chrono::ceil<std::chrono::microseconds>(remaining).count());
-        r = sd_bus_wait(bus, static_cast<uint64_t>(timeout));
+        r = work_signal.wait(bus, static_cast<uint64_t>(timeout));
         if (r < 0 && r != -EINTR) {
             if (!quit.load())
                 SPDLOG_ERROR("IPC wait failed: {}", strerror(-r));

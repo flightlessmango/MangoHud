@@ -130,7 +130,7 @@ void Client::dbus_thread() {
         process_work();
         if (stop.load() || !active.load())
             break;
-        r = sd_bus_wait(bus, 10000);
+        r = work_signal.wait(bus, 10000);
         if (r < 0 && r != -EINTR) {
             SPDLOG_DEBUG("client bus wait failed: {} ({})", r, strerror(-r));
             break;

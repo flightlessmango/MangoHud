@@ -1,4 +1,5 @@
 #pragma once
+#include "work_signal.h"
 #include <array>
 #include <deque>
 #include "imgui.h"
@@ -179,6 +180,7 @@ private:
     int socket_fd = -1;
     std::shared_ptr<spdlog::logger> logger;
     std::deque<ready_frame> frame_queue;
+    WorkSignal work_signal;
     std::mutex work_mtx;
     std::queue<std::packaged_task<void()>> work_q;
     bool bus_failed = false;
@@ -209,7 +211,7 @@ private:
             std::lock_guard<std::mutex> lock(work_mtx);
             work_q.emplace(std::forward<F>(fn));
         }
-
+        work_signal.notify();
     }
 };
 
