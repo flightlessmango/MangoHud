@@ -761,6 +761,8 @@ bool IPCClient::should_disable()
         uint64_t server_hash = 0;
         int result = sd_bus_open_user(&bus);
         if (result >= 0)
+            result = sd_bus_set_method_call_timeout(bus, 100'000);
+        if (result >= 0)
             result = sd_bus_call_method(bus, kBusName, kObjPath, kIface,
                                        "preflight", nullptr, &reply,
                                        "s", name.c_str());
