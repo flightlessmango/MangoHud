@@ -15,7 +15,7 @@
 #include "wayland_color.h"
 
 
-static char pendingEngineName[VK_MAX_DESCRIPTION_SIZE]{};
+static char pendingEngineName[VK_MAX_DESCRIPTION_SIZE]{'\0'};
 std::unique_ptr<Layer> layer;
 static std::unique_ptr<Wayland> wayland;
 static std::unique_ptr<X11> x11;
@@ -132,11 +132,8 @@ public:
         const VkAllocationCallbacks*    pAllocator,
         VkInstance*                     pInstance)
     {
-        const char* engine = "";
         if (pCreateInfo && pCreateInfo->pApplicationInfo && pCreateInfo->pApplicationInfo->pEngineName)
-            engine = pCreateInfo->pApplicationInfo->pEngineName;
-
-        std::snprintf(pendingEngineName, sizeof(pendingEngineName), "%s", engine);
+            std::snprintf(pendingEngineName, sizeof(pendingEngineName), "%s", pCreateInfo->pApplicationInfo->pEngineName);
 
         std::vector<const char*> exts;
         exts.reserve((pCreateInfo ? pCreateInfo->enabledExtensionCount : 0) + 8);
