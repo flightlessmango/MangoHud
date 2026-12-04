@@ -49,10 +49,15 @@ public:
     Fdinfo fdinfo;
     std::atomic<float> fps_limit{0};
     std::atomic<uint32_t> refresh_ns{7'000'000};
-    int64_t renderMinor = -1;
-    std::string pEngineName;
-    std::string vulkanDriver;
-    std::string gpuName;
+    struct ClientInfo {
+        int64_t renderMinor = -1;
+        std::string engineName;
+        std::string vulkanDriver;
+        std::string gpuName;
+    };
+
+    void set_client_info(ClientInfo info);
+    ClientInfo get_client_info() const;
     std::string waylandDisplay;
     bool inject_output() const { return inject_output_.load(std::memory_order_acquire); }
     bool layer_output() const { return layer_output_.load(std::memory_order_acquire); }
@@ -142,6 +147,8 @@ public:
     }
 
 private:
+    mutable std::mutex client_info_mtx;
+    ClientInfo client_info;
     std::atomic<bool> layer_output_{true};
     std::atomic<bool> inject_output_{false};
     Backend api = Backend::NONE;

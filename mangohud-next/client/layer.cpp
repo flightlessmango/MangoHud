@@ -292,9 +292,10 @@ public:
         }
 
         if (!layer) layer = std::make_unique<Layer>();
-        layer->ipc->pEngineName = pendingEngineName;
+        auto info = layer->ipc->get_client_info();
+        info.engineName = pendingEngineName;
 
-        if (layer->ipc->renderMinor < 0 || layer->ipc->vulkanDriver.empty()) {
+        if (info.renderMinor < 0 || info.vulkanDriver.empty()) {
             VkPhysicalDeviceDrmPropertiesEXT drm_props{};
             drm_props.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRM_PROPERTIES_EXT;
 
@@ -313,12 +314,13 @@ public:
 
             fpGetPhysicalDeviceProperties2KHR(pDispatch->PhysicalDevice, &props2);
             if (drm_props.hasRender)
-                layer->ipc->renderMinor = drm_props.renderMinor;
+                info.renderMinor = drm_props.renderMinor;
             if (driver_props.driverInfo[0] != '\0')
-                layer->ipc->vulkanDriver = driver_props.driverInfo;
+                info.vulkanDriver = driver_props.driverInfo;
             if (props2.properties.deviceName[0] != '\0')
-                layer->ipc->gpuName = clean_gpu_name(props2.properties.deviceName);
+                info.gpuName = clean_gpu_name(props2.properties.deviceName);
         }
+        layer->ipc->set_client_info(std::move(info));
 
         layer->init_overlay_resources(pCreateInfo, pDispatch, count);
         r = layer->create_swapchain_data(pSwapchain, pCreateInfo, pDispatch);
@@ -328,6 +330,7 @@ public:
         auto sc = layer->get_swapchain_data(*pSwapchain);
         layer->timing.init_swapchain(pDispatch, device, *pSwapchain, sc, timing_config);
 #endif
+        layer->ipc->start(count);
         layer->ipc->send_resolution(pCreateInfo->imageExtent.width, pCreateInfo->imageExtent.height);
         layer->ipc->set_hdr_status(surface_hdr_status(pCreateInfo->imageColorSpace, pCreateInfo->surface));
 
@@ -407,8 +410,6 @@ public:
             overlay = layer->overlay_vk;
         }
 
-        uint32_t swapchain_image_count = 0;
-        pDispatch->GetSwapchainImagesKHR(pDispatch->Device, pPresentInfo->pSwapchains[0], &swapchain_image_count, nullptr);
         uint32_t imageIndex = pPresentInfo->pImageIndices[0];
         VkPresentInfoKHR pi = *pPresentInfo;
 
@@ -429,7 +430,6 @@ public:
             }
         }
 
-        layer->ipc->start(swapchain_image_count);
         std::shared_lock frame_lock(sc->m);
         if (!sc->frames_initialized) {
             frame_lock.unlock();

@@ -124,11 +124,14 @@ static void register_egl_surface(EGLDisplay dpy, EGLSurface surf, void* native_w
     if (!ipc) ipc = std::make_shared<IPCClient>(Backend::EGL);
     if (!wayland) {
         EGL egl;
-        ipc->renderMinor = egl.renderer(dpy);
-        ipc->pEngineName = "OpenGL";
+        auto info = ipc->get_client_info();
+        info.renderMinor = egl.renderer(dpy);
+        info.engineName = "OpenGL";
+        ipc->set_client_info(std::move(info));
         wayland = std::make_unique<Wayland>(ipc);
     }
     wayland->add_surface(surf, wl_surface, wl_display);
+    ipc->start(4);
 }
 
 static bool present_wayland(EGLSurface surf) {
@@ -161,7 +164,9 @@ static void mangohud(Display *dpy = nullptr, GLXDrawable drawable = 0) {
         x11->set_window(window, DisplayString(dpy));
     }
     if (ipc->layer_output()) {
-        ipc->pEngineName = "OpenGL";
+        auto info = ipc->get_client_info();
+        info.engineName = "OpenGL";
+        ipc->set_client_info(std::move(info));
         ipc->start(4);
         ipc->add_to_queue(os_time_get_nano());
         return;

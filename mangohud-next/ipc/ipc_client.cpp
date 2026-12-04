@@ -35,6 +35,16 @@ IPCClient::IPCClient(Backend api_) : api(api_){
         waylandDisplay = display;
 }
 
+void IPCClient::set_client_info(ClientInfo info) {
+    std::lock_guard lock(client_info_mtx);
+    client_info = std::move(info);
+}
+
+IPCClient::ClientInfo IPCClient::get_client_info() const {
+    std::lock_guard lock(client_info_mtx);
+    return client_info;
+}
+
 void IPCClient::start(int image_count) {
     if (thread.joinable())
         return;
@@ -364,17 +374,18 @@ bool IPCClient::on_connect() {
 
         int32_t raw_api = static_cast<int32_t>(api);
         uint64_t abi_hash = MANGOHUD_IPC_ABI_HASH;
+        const auto info = get_client_info();
 
         r = sd_bus_message_append(
             msg,
             "tsxiisssbb",
             abi_hash,
-            pEngineName.c_str(),
-            int64_t(renderMinor),
+            info.engineName.c_str(),
+            info.renderMinor,
             (buffer_size),
             raw_api,
-            vulkanDriver.c_str(),
-            gpuName.c_str(),
+            info.vulkanDriver.c_str(),
+            info.gpuName.c_str(),
             waylandDisplay.c_str(),
             static_cast<int>(gamescopeSession),
             static_cast<int>(waylandSurface)
