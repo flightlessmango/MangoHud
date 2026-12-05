@@ -114,7 +114,7 @@ static std::string metrics_to_json(const MetricTable::mapped_type& metrics) {
     return out;
 }
 
-Metrics::Metrics(IPCServer& ipc, std::shared_ptr<Config> cfg_) : cfg(cfg_), ipc(ipc) {
+Metrics::Metrics(IPCServer& ipc, std::shared_ptr<Config> cfg_, CPU& cpu_) : cfg(cfg_), ipc(ipc), cpu(cpu_) {
     client_thread     = std::thread(&Metrics::update_client, this);
     pthread_setname_np(client_thread.native_handle(), "update_client");
     thread            = std::thread(&Metrics::update, this);

@@ -7,6 +7,11 @@
 #include <cstdlib>
 #include <cstring>
 #include <utility>
+#include <cerrno>
+#include <linux/capability.h>
+#include <sys/prctl.h>
+#include <sys/syscall.h>
+#include <unistd.h>
 
 int main(int argc, char** argv) {
   bool stop_on_idle = false;
@@ -27,7 +32,20 @@ int main(int argc, char** argv) {
   setenv("DISABLE_MANGOHUD_NEXT", "1", 1);
   unsetenv("MANGOHUD_NEXT");
   unsetenv("LD_PRELOAD");
-  MangoHudServer server(stop_on_idle);
+  // Open RAPL counters before dropping capabilities; existing descriptors stay readable.
+  CPU cpu;
+  if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) < 0) {
+    fprintf(stderr, "Failed to prevent privilege escalation: %s\n", strerror(errno));
+    return 1;
+  }
+  struct __user_cap_header_struct header = {};
+  header.version = _LINUX_CAPABILITY_VERSION_3;
+  struct __user_cap_data_struct caps[_LINUX_CAPABILITY_U32S_3] = {};
+  if (syscall(SYS_capset, &header, caps) < 0) {
+    fprintf(stderr, "Failed to drop capabilities: %s\n", strerror(errno));
+    return 1;
+  }
+  MangoHudServer server(cpu, stop_on_idle);
   return 0;
 }
 

@@ -22,7 +22,7 @@ using MetricTable = std::unordered_map<std::string,
 class Metrics {
 public:
     std::shared_ptr<Config> cfg;
-    Metrics(IPCServer& ipc, std::shared_ptr<Config> cfg_);
+    Metrics(IPCServer& ipc, std::shared_ptr<Config> cfg_, CPU& cpu_);
     void update();
     Metric get(const char* a, const char* b, const pid_t pid);
     void update_table();
@@ -44,7 +44,7 @@ public:
 private:
     IPCServer& ipc;
     GPUS gpus;
-    CPU cpu;
+    CPU& cpu;
     std::mutex m;
     std::thread thread;
     std::thread client_thread;
