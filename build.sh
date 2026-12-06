@@ -224,6 +224,12 @@ uninstall() {
 }
 
 install() {
+    local setcap_cmd
+    setcap_cmd=$(command -v setcap) || {
+        echo "setcap is required to install mangohud-server with RAPL access." >&2
+        return 1
+    }
+
     rm -rf "$HOME/.local/share/MangoHud/"
     rm -f "$HOME/.local/share/vulkan/implicit_layer.d/"{mangohud32.json,mangohud64.json}
 
@@ -266,6 +272,7 @@ install() {
     $SU_CMD /usr/bin/install -vm755  ./build/release/usr/bin/mangohud /usr/bin/mangohud
     $SU_CMD /usr/bin/install -vm755  ./build/release/usr/bin/mangohud-next /usr/bin/mangohud-next
     $SU_CMD /usr/bin/install -vm755  ./build/release/usr/bin/mangohud-server /usr/bin/mangohud-server
+    $SU_CMD "$setcap_cmd" cap_dac_read_search=ep /usr/bin/mangohud-server
     $SU_CMD /usr/bin/install -Dvm644 ./build/release/usr/share/dbus-1/services/io.mangohud.socket.service /usr/share/dbus-1/services/io.mangohud.socket.service
     $SU_CMD /usr/bin/install -Dvm644 ./build/release/usr/share/systemd/user/mangohud-server.service /usr/share/systemd/user/mangohud-server.service
     $SU_CMD /usr/bin/install -vm755  ./build/release/usr/bin/mangoplot /usr/bin/mangoplot
