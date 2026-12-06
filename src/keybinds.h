@@ -15,6 +15,39 @@
 typedef unsigned long KeySym;
 #endif
 
+#include <cstdint>
+#include <vector>
+
+static inline uint32_t keybind_modifier_group_mask(KeySym ks)
+{
+    switch (ks) {
+    case 0xFFE1: // Shift_L
+    case 0xFFE2: // Shift_R
+        return 1u << 0;
+    case 0xFFE3: // Control_L
+    case 0xFFE4: // Control_R
+        return 1u << 1;
+    case 0xFFE7: // Meta_L
+    case 0xFFE8: // Meta_R
+    case 0xFFE9: // Alt_L
+    case 0xFFEA: // Alt_R
+        return 1u << 2;
+    case 0xFFEB: // Super_L
+    case 0xFFEC: // Super_R
+        return 1u << 3;
+    default:
+        return 0u;
+    }
+}
+
+static inline uint32_t keybind_allowed_modifier_mask(const std::vector<KeySym>& keys)
+{
+    uint32_t mask = 0;
+    for (KeySym ks : keys)
+        mask |= keybind_modifier_group_mask(ks);
+    return mask;
+}
+
 #if defined(HAVE_X11) || defined(HAVE_WAYLAND)
 static inline bool keys_are_pressed(const std::vector<KeySym>& keys, const char* keymap = nullptr)
 {
@@ -43,16 +76,29 @@ static inline bool keys_are_pressed(const std::vector<KeySym>& keys, const char*
         else
             libx11->XQueryKeymap(get_xdisplay(), keys_return);
 
+        auto is_ks_pressed = [&](KeySym ks) -> bool {
+            KeyCode kc = libx11->XKeysymToKeycode(get_xdisplay(), ks);
+            return kc != 0 && !!(keys_return[kc >> 3] & (1 << (kc & 7)));
+        };
+
         for (KeySym ks : keys) {
-            KeyCode kc2 = libx11->XKeysymToKeycode(get_xdisplay(), ks);
-
-            bool isPressed = !!(keys_return[kc2 >> 3] & (1 << (kc2 & 7)));
-
-            if (isPressed)
+            if (is_ks_pressed(ks))
                 pressed++;
         }
 
         if (pressed == keys.size()) {
+            static constexpr KeySym kModifierSyms[] = {
+                0xFFE1, 0xFFE2, // Shift
+                0xFFE3, 0xFFE4, // Control
+                0xFFE7, 0xFFE8, 0xFFE9, 0xFFEA, // Meta / Alt
+                0xFFEB, 0xFFEC, // Super
+            };
+            const uint32_t allowed_mods = keybind_allowed_modifier_mask(keys);
+            for (KeySym mod_ks : kModifierSyms) {
+                const uint32_t mg = keybind_modifier_group_mask(mod_ks);
+                if (mg != 0 && (mg & ~allowed_mods) != 0 && is_ks_pressed(mod_ks))
+                    return false;
+            }
             return true;
         }
     }

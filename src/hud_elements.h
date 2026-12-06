@@ -55,11 +55,20 @@ class HudElements{
         };
         std::vector<exec_entry> exec_list;
         std::chrono::steady_clock::time_point overlay_start = std::chrono::steady_clock::now();
+        std::chrono::steady_clock::time_point session_segment_start = std::chrono::steady_clock::now();
+        std::chrono::nanoseconds session_active_elapsed{0};
+        bool stats_paused = false;
+        std::chrono::steady_clock::time_point reset_toast_until{};
+        float dpi_scale = 1.0f;
         uint32_t vendorID;
         int hdr_status = 0;
         int refresh = 0;
         float scanout_refresh = 0.f;
         unsigned int vsync = 10;
+
+        void reset_session_timer();
+        std::chrono::nanoseconds get_session_elapsed() const;
+        void set_stats_paused_state(bool paused);
 
         enum display_servers {
             UNKNOWN,
@@ -105,6 +114,11 @@ class HudElements{
         static void gamemode();
         static void graphs();
         static void _exec();
+#ifdef __linux__
+        static void hardware_sensor();
+        static bool is_sensor_visible(const overlay_params& params, const std::string& raw_selection);
+        static size_t render_sensor_table_block(size_t start_idx, unsigned& sensor_rows, float* out_measured_width = nullptr, bool include_perf_group = true);
+#endif
         static void battery();
         static void fps_only();
         static void gamescope_fsr();
@@ -152,7 +166,18 @@ class HudElements{
                 fps_value_med,
                 fps_value_high,
                 text_outline,
-                network;
+                network,
+                sensor_group,
+                sensor_label,
+                sensor_header,
+                sensor_cur,
+                sensor_min,
+                sensor_max,
+                sensor_avg,
+                fps_value,
+                frametime_value,
+                status,
+                text_shadow;
         } colors {};
 
         void TextColored(ImVec4 col, const char *fmt, ...);
