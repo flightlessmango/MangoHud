@@ -122,7 +122,7 @@ void add_number(std::vector<Sensor>& sensors, std::string id, std::string label,
 {
     sensors.push_back({std::move(id), std::move(label), std::move(unit),
                        [path, scale] { return number(path, scale); },
-                       SensorKind::measurement, path.string()});
+                       SensorKind::measurement, path.string(), scale});
 }
 
 struct Attribute {
@@ -235,8 +235,9 @@ void add_hwmon(std::vector<Sensor>& sensors, const fs::path& sys)
                 (prefix == "pwm" && suffix == "freq") ? 1.0 :
                 typed ? attr->scale : 1.0;
             auto label = text(device / (channel + "_label"));
-            const bool board_input_unverified = driver == "it8628" && measurement &&
-                (prefix == "in" || prefix == "temp") && label.empty();
+            const bool board_input_unverified =
+                (driver == "it8628" || driver.starts_with("it87")) &&
+                measurement && (prefix == "in" || prefix == "temp") && label.empty();
             if (label.empty())
                 label = channel;
             if (suffix != "input")
@@ -279,7 +280,7 @@ void add_hwmon(std::vector<Sensor>& sensors, const fs::path& sys)
                     for (const auto& alarm : alarms)
                         sample.alarm |= number(alarm).value == 1;
                     return sample;
-                }, kind, path.string()});
+                }, kind, path.string(), attr_scale});
         }
     }
 }
@@ -402,7 +403,7 @@ void add_rapl(std::vector<Sensor>& sensors, const fs::path& sys)
                     if (delta < 0)
                         return Sample{SampleStatus::warming_up};
                     return Sample{SampleStatus::valid, delta / 1000000 / seconds};
-                }});
+                }, SensorKind::measurement, energy.string(), .000001});
         }
     }
 }
@@ -858,6 +859,8 @@ struct Cache {
     Clock::time_point pause_started{};
     bool needs_discovery = false;
     bool diagnostics = false;
+    bool allow_unverified = false;
+    bool stats_include_unverified = false;
     bool paused = false;
     std::atomic<uint64_t> revision{1};
     struct Reading {
@@ -1125,7 +1128,9 @@ std::string_view sensor_group(std::string_view id)
     return "Mainboard and other";
 }
 
-void update(const std::vector<std::string>& selections, bool diagnostics, unsigned default_avg_window_ms)
+void update(const std::vector<std::string>& selections, bool diagnostics,
+            unsigned default_avg_window_ms, bool allow_unverified,
+            bool stats_include_unverified)
 {
     auto& state = cache();
     std::lock_guard worker_guard(state.worker);
@@ -1142,7 +1147,10 @@ void update(const std::vector<std::string>& selections, bool diagnostics, unsign
         return;
     }
     const auto now = Clock::now();
-    const bool changed = state.selections != selections || state.diagnostics != diagnostics;
+    const bool changed = state.selections != selections ||
+                         state.diagnostics != diagnostics ||
+                         state.allow_unverified != allow_unverified ||
+                         state.stats_include_unverified != stats_include_unverified;
     if (!changed && state.sampled != Clock::time_point{} &&
         now - state.sampled < std::chrono::milliseconds(50))
         return;
@@ -1175,7 +1183,18 @@ void update(const std::vector<std::string>& selections, bool diagnostics, unsign
         auto& reading = state.readings[id];
         if (now >= reading.next_sample) {
             auto next = sensor->read();
-            if (!state.paused && sensor->kind == SensorKind::measurement && next.status == SampleStatus::valid) {
+            if ((next.status == SampleStatus::valid || next.status == SampleStatus::unverified) &&
+                !std::isfinite(next.value)) {
+                next.status = SampleStatus::invalid;
+                next.value = 0.0;
+            }
+            const bool accept_unverified = allow_unverified && next.status == SampleStatus::unverified;
+            const bool record_stats =
+                !state.paused && sensor->kind == SensorKind::measurement &&
+                std::isfinite(next.value) &&
+                (next.status == SampleStatus::valid ||
+                 (stats_include_unverified && accept_unverified));
+            if (record_stats) {
                 const unsigned window_ms = selection.avg_window_ms > 0
                     ? selection.avg_window_ms : default_avg_window_ms;
                 reading.window_samples.emplace_back(now, next.value);
@@ -1254,13 +1273,15 @@ void update(const std::vector<std::string>& selections, bool diagnostics, unsign
         samples.emplace(id, std::make_pair(Sensor{sensor->id,
             selection.label.empty() ? sensor->label : std::string(selection.label),
             selection.unit.empty() ? sensor->unit : std::string(selection.unit),
-            {}, sensor->kind, sensor->source},
+            {}, sensor->kind, sensor->source, sensor->scale},
                                           reading.displayed));
         if (!reading.sparkline.empty())
             histories.emplace(id, std::vector<double>(reading.sparkline.begin(), reading.sparkline.end()));
     }
     state.selections = selections;
     state.diagnostics = diagnostics;
+    state.allow_unverified = allow_unverified;
+    state.stats_include_unverified = stats_include_unverified;
     state.sampled = now;
     std::lock_guard publish_guard(state.published);
     state.samples = std::move(samples);

@@ -41,6 +41,7 @@ struct CellStyle {
     float font_scale = 1.0f;
     int colspan = 1;
     int truncate = 0;
+    int wrap = 0;
     int value_reserve = 4;
     bool value_reserve_override = false;
     CellAlign align = CellAlign::Default;
@@ -98,6 +99,7 @@ struct ProgressCell {
     float value = 0.0f;
     float min_value = 0.0f;
     float max_value = 100.0f;
+    bool has_value = true;
     std::string text;
     std::string layout_text;
     std::string unit;

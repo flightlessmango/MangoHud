@@ -23,11 +23,14 @@ std::string field(std::string value)
 int main(int argc, char** argv)
 {
     bool details = false;
+    bool include_unverified = false;
     unsigned sample_ms = 0;
     for (int i = 1; i < argc; ++i) {
         const std::string_view arg(argv[i]);
         if (arg == "--details") {
             details = true;
+        } else if (arg == "--include-unverified") {
+            include_unverified = true;
         } else if (arg.starts_with("--sample-ms=")) {
             const auto val = arg.substr(12);
             unsigned parsed_ms = 0;
@@ -55,13 +58,15 @@ int main(int argc, char** argv)
         const auto sample = sensor.read();
         std::cout << sensor.id << '\t' << field(sensor.label) << '\t' << sensor.unit << '\t'
                   << status_text(sample.status) << '\t';
-        if (sample.status == SampleStatus::valid)
+        if (sample.status == SampleStatus::valid ||
+            (include_unverified && sample.status == SampleStatus::unverified))
             std::cout << sample.value;
         std::cout << '\t' << (sample.alarm ? "alarm" : "");
         if (details) {
             std::cout << '\t' << kind_text(sensor.kind) << '\t' << sensor_group(sensor.id)
                       << '\t' << status_code(sample.status) << '\t' << field(sample.raw)
-                      << '\t' << field(sensor.source) << '\t' << sample.error;
+                      << '\t' << field(sensor.source) << '\t' << sample.error
+                      << '\t' << sensor.scale;
         }
         std::cout << '\n';
     }

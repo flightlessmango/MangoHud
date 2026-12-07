@@ -305,4 +305,31 @@ int main()
         for (auto& th : readers)
             th.join();
     }
+
+    // Verify scale metadata & unverified sensor opt-in stats policy on live it8628 or hwmon temp
+    if (!live.empty()) {
+        auto unverified_it = std::find_if(live.begin(), live.end(), [](const auto& s) {
+            return s.kind == SensorKind::measurement &&
+                   s.read().status == SampleStatus::unverified;
+        });
+        if (unverified_it != live.end()) {
+            const std::vector<std::string> sel = {unverified_it->id};
+            // Opt-in value without stats_include_unverified: status remains unverified, no stats accumulated
+            update(sel, false, 0, true, false);
+            const auto u1 = get(unverified_it->id);
+            if (!u1 || u1->second.status != SampleStatus::unverified ||
+                u1->second.minimum.has_value() || u1->second.maximum.has_value() ||
+                u1->second.average.has_value() || u1->second.sample_count != 0 ||
+                !history(unverified_it->id).empty())
+                return 1;
+            // Opt-in value WITH stats_include_unverified: status STILL unverified, stats accumulated
+            update(sel, false, 0, true, true);
+            const auto u2 = get(unverified_it->id);
+            if (!u2 || u2->second.status != SampleStatus::unverified ||
+                !u2->second.minimum.has_value() || u2->second.sample_count != 1)
+                return 1;
+            reset_stats();
+            update({}, false, 0);
+        }
+    }
 }

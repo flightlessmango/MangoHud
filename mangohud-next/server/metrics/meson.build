@@ -48,3 +48,12 @@ metrics_lib = static_library(
                 sensor_catalog_lib],
     include_directories: utils_inc
 )
+
+missing_values_test = executable(
+    'next-missing-values-test',
+    files('metrics_missing_values_test.cpp', 'memory.cpp', '../config.cpp', '../common/helpers.cpp', '../icon_lookup.cpp'),
+    dependencies: [spdlog_dep, dearimgui_dep, dependency('yaml-cpp'), sdbus_dep],
+    include_directories: [inc_common, utils_inc],
+    cpp_args: ['-UNDEBUG'],
+)
+test('next-missing-values', missing_values_test)

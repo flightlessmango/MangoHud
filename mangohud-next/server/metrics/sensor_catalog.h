@@ -31,6 +31,7 @@ struct Sensor {
     std::function<Sample()> read;
     SensorKind kind = SensorKind::measurement;
     std::string source;
+    double scale = 1.0;
 };
 
 std::vector<Sensor> discover(const std::filesystem::path& sys = "/sys",
@@ -61,7 +62,9 @@ const char* kind_text(SensorKind kind);
 std::string_view sensor_group(std::string_view id);
 void update(const std::vector<std::string>& selections,
             bool diagnostics = false,
-            unsigned default_avg_window_ms = 0);
+            unsigned default_avg_window_ms = 0,
+            bool allow_unverified = false,
+            bool stats_include_unverified = false);
 void reset_stats();
 void set_paused(bool paused);
 bool is_paused();

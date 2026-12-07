@@ -58,6 +58,9 @@ The config file is watched while MangoHud Next is running. Changes are reloaded 
 | `blacklist` | list of strings | `[]` | Additional process names, `.exe` names, or full paths (wildcards `*` supported) to exclude. |
 | `allowlist` | list of strings | `[]` | Process names, `.exe` names, or full paths (wildcards `*` supported) that bypass `desktop_blacklist` and engine heuristics (`MANGOHUD_NEXT_ALLOW=1` or `MANGOHUD_NEXT_FORCE=1` can override per process). |
 | `allowlist_only` | boolean | `false` | Only attach MangoHud Next to processes matched by `allowlist` (or `MANGOHUD_NEXT_ALLOW=1`/`MANGOHUD_NEXT_FORCE=1`). |
+| `include_unverified_sensors` | boolean | `false` | Opt-in to expose unverified/unlabeled hardware sensor channels (such as `it8628 temp1..6` and `in0..6`) as `UNVERIFIED` in the sensor catalog, HUD, JSON, and D-Bus outputs. Never enabled as confirmed readings by default. |
+| `include_unverified_in_stats` | boolean | `false` | Opt-in to include opted-in `UNVERIFIED` sensor samples in min/max/avg statistics accumulators. |
+| `aliases` | map of strings | `{}` | Optional display aliases keyed by full sensor/label string or metric name (e.g. `CPU_NAME: "i5-6500"`). |
 
 ## Runtime options
 
@@ -113,9 +116,9 @@ Each entry in `hud.windows` defines one hud window.
 
 | Cell | Required field | Optional fields | Description |
 | --- | --- | --- | --- |
-| Text | `text` | `color`, `font_size`, `font_scale`, `truncate` | Static text. |
-| Value | `value` | `unit`, `color`, `precision`, `font_size`, `font_scale`, `truncate` | Metric value. If `unit` is omitted, the metric's default unit is used. Float values use one decimal by default. |
-| Format | `format`, `values` | `color`, `font_size`, `font_scale`, `truncate`, `align`, `colspan` | Multiple metrics composed into a single cell using a printf-style template. |
+| Text | `text` | `color`, `font_size`, `font_scale`, `truncate`, `wrap` | Static text. |
+| Value | `value` | `unit`, `color`, `precision`, `font_size`, `font_scale`, `truncate`, `wrap` | Metric value. If `unit` is omitted, the metric's default unit is used. Float values use one decimal by default. Numeric values and units are never truncated; unavailable metrics emit empty text (`null` in JSON) instead of `0`. |
+| Format | `format`, `values` | `color`, `font_size`, `font_scale`, `truncate`, `wrap`, `align`, `colspan` | Multiple metrics composed into a single cell using a printf-style template. |
 | Graph | `graph` | none currently used | Graph data. Supports `FRAMETIMES`, `REFRESH_FRAMETIMES`, `APP_FRAMETIMES`, and `HUD_FRAMETIMES`. |
 | Exec | `exec` | `unit`, `color`, `font_size`, `font_scale`, `truncate` | Output of a shell command. |
 | Icon | `icon` | `color`, `font_size`, `font_scale`, `truncate` | Displays icon, see [ICONS.md](ICONS.md) for a list of icons |
@@ -145,7 +148,9 @@ default `1`) to customize it.
 
 `font_size` sets an exact size for a cell. `font_scale` scales the HUD default font size for that cell. If both are set, `font_size` is used.
 
-`truncate` limits displayed text to a maximum character count. Truncated text ends with `...` when there is room.
+`truncate` limits displayed text to a maximum UTF-8 character count. Truncated text ends with `...` when there is room. It only applies to string/label values; numeric measurements and units are never cut off.
+
+`wrap` wraps long label strings onto multiple lines at word boundaries (falling back to hard UTF-8 breaks) at the configured maximum column width.
 
 `precision` controls decimal places for floating-point values. It defaults to `1`; set `precision: 0` to round to a whole number.
 
@@ -191,7 +196,7 @@ Available metrics currently include:
 | `[GPU, index, KEY]` | `NAME`, `LOAD`, `VRAM_USED`, `GTT_USED`, `VRAM_TOTAL`, `VRAM_CLOCK`, `VRAM_TEMP`, `TEMP`, `JUNCTION_TEMP`, `CORE_CLOCK`, `VOLTAGE`, `POWER`, `POWER_LIMIT`, `FAN_SPEED`, `PROCESS_LOAD`, `PROCESS_VRAM_USED`, `PROCESS_GTT_USED` |
 | `[CPU, index, KEY]` | `LOAD`, `FREQ` |
 | `[CPU, KEY]` | `LOAD`, `MAX_LOAD`, `FREQ`, `TEMP`, `POWER`, `UNCORE_POWER` |
-| `[RAM, KEY]` | `USED`, `TOTAL`, `SWAP_USED` |
+| `[RAM, KEY]` | `USED`, `TOTAL`, `SWAP_USED`, `TEMP` |
 | `KEY` | `ENGINE_NAME`, `VULKAN_DRIVER`, `HDR`, `RESOLUTION`, `FPS`, `FRAMETIME`, `FRAMETIME_MIN`, `FRAMETIME_MAX`, `FRAMETIMES`, `REFRESH_FPS`, `REFRESH_FRAMETIME`, `REFRESH_FRAMETIME_MIN`, `REFRESH_FRAMETIME_MAX`, `REFRESH_FRAMETIMES`, `APP_FPS`, `APP_FRAMETIME`, `APP_FRAMETIME_MIN`, `APP_FRAMETIME_MAX`, `APP_FRAMETIMES`, `HUD_FPS`, `HUD_FRAMETIME`, `HUD_FRAMETIME_MIN`, `HUD_FRAMETIME_MAX`, `HUD_FRAMETIMES` |
 
 `NAME` uses `amdgpu.ids` for AMD and NVML for NVIDIA, falling back to `pci.ids`

@@ -65,6 +65,7 @@ public:
             std::lock_guard lock(m);
             for (const auto& [key, spec] : possible_)
                 options_[std::string(key)] = spec.val;
+            aliases_.clear();
 
             load_yaml(doc);
             hide_hud.store(std::get<bool>(options_.at("no_display")));
@@ -89,6 +90,12 @@ public:
             if (const T* value = std::get_if<T>(&spec->second.val))
                 return *value;
         return T{};
+    }
+
+    std::unordered_map<std::string, std::string> get_aliases() const
+    {
+        std::shared_lock lock(m);
+        return aliases_;
     }
 
     bool is_blacklisted(std::string_view name) const
@@ -124,6 +131,21 @@ public:
                     options_[std::string(key_sv)] = std::move(*value);
             } catch (const YAML::BadConversion&) {
                 SPDLOG_ERROR("bad conversion for key: {}", key_sv);
+            }
+        }
+
+        if (const auto aliases_node = root["aliases"]; aliases_node && aliases_node.IsMap()) {
+            for (const auto& kv : aliases_node) {
+                try {
+                    if (kv.first.IsScalar() && kv.second.IsScalar()) {
+                        const auto k = kv.first.as<std::string>();
+                        const auto v = kv.second.as<std::string>();
+                        if (!k.empty())
+                            aliases_[k] = v;
+                    }
+                } catch (const YAML::BadConversion&) {
+                    SPDLOG_ERROR("bad conversion in aliases map");
+                }
             }
         }
     }
@@ -176,6 +198,7 @@ private:
     using ValueMap = std::unordered_map<std::string, Value>;
     std::string config_path;
     ValueMap options_;
+    std::unordered_map<std::string, std::string> aliases_;
     configSig prev_sig {};
 
     struct Spec {
@@ -191,6 +214,8 @@ private:
         {"font", Spec{String, std::string("default")}},
         {"font_size", Spec{Int, 24}},
         {"fps_limit", Spec{Double, 0.0}},
+        {"include_unverified_sensors", Spec{Bool, false}},
+        {"include_unverified_in_stats", Spec{Bool, false}},
         {"no_display", Spec{Bool, false}},
         {"output", Spec{String, std::string("app")}},
         {"remember_focus", Spec{Bool, false}},

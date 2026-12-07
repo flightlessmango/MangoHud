@@ -58,7 +58,8 @@ private:
     std::unordered_map<pid_t, MetricTable> client_gpu_metrics;
 
     void populate_tables(const std::vector<std::shared_ptr<Client>>& clients);
-    void assign_values(hudTable* t, pid_t pid, hudTable* render_table);
+    void assign_values(hudTable* t, pid_t pid, hudTable* render_table,
+                       const std::unordered_map<std::string, std::string>& aliases);
     void format_into(std::string& dst, const char* fmt, ...) const;
     std::string engine_name(const std::string& engine) ;
 };

@@ -160,10 +160,32 @@ bool AMDGPU::get_is_other_throttled() {
 
 unsigned AMDGPU::optional_readings() {
     unsigned readings = 0;
+    if ((metrics_available && gpu_metrics.valid) || sysfs_hwmon.has_sample("load"))
+        readings |= GPU_LOAD;
+    if (sysfs_hwmon.has_sample("vram_used"))
+        readings |= GPU_VRAM_USED;
+    if (sysfs_hwmon.has_sample("gtt_used"))
+        readings |= GPU_GTT_USED;
+    if (sysfs_hwmon.has_sample("vram_total"))
+        readings |= GPU_VRAM_TOTAL;
+    if ((metrics_available && gpu_metrics.valid) || hwmon.has_sample("memory_clock"))
+        readings |= GPU_VRAM_CLOCK;
     if (hwmon.has_sample("memory_temp"))
         readings |= GPU_MEMORY_TEMP;
+    if ((metrics_available && gpu_metrics.valid) || hwmon.has_sample("temperature"))
+        readings |= GPU_TEMP;
     if (hwmon.has_sample("junction_temp"))
         readings |= GPU_JUNCTION_TEMP;
+    if ((metrics_available && gpu_metrics.valid && (device_id == 0x1435 || device_id == 0x163f)) ||
+        hwmon.has_sample("frequency"))
+        readings |= GPU_CORE_CLOCK;
+    if (hwmon.has_sample("voltage"))
+        readings |= GPU_VOLTAGE;
+    if ((metrics_available && gpu_metrics.valid && gpu_metrics.metrics.average_gfx_power_w != -1.0f) ||
+        hwmon.has_sample("average_power") || hwmon.has_sample("current_power"))
+        readings |= GPU_POWER;
+    if (hwmon.has_sample("power_limit"))
+        readings |= GPU_POWER_LIMIT;
     const bool disabled = hwmon.has_sample("fan_enable") &&
         hwmon.get_sensor_value("fan_enable") == 0;
     const bool receiver = metrics_available && gpu_metrics.valid

@@ -13,8 +13,11 @@ private:
 
     const std::vector<nvmlProcessInfo_v1_t> get_processes();
     void pre_poll_overrides() override;
+    unsigned optional_readings() override;
     std::chrono::steady_clock::time_point last_slow_poll = {};
     gpu_metrics_system_t slow_metrics = {};
+    unsigned slow_optional_readings = 0;
+    bool last_load_valid = false;
     std::vector<nvmlProcessInfo_v1_t> processes;
     unsigned long long throttle_reasons = 0;
 

@@ -3,6 +3,8 @@
 #include "frame_benchmark.h"
 #include "statistics_csv.h"
 #include <map>
+#include <unordered_set>
+#include <cmath>
 #include "memory.hpp"
 #include <variant>
 #include <string_view>
@@ -28,9 +30,11 @@ static TextCell format_metrics(const FormatCell& cell, const std::vector<Metric>
             args.push_back(*value);
         else if (const auto* value = std::get_if<uint64_t>(&*metric.val))
             args.push_back(*value);
-        else if (const auto* value = std::get_if<float>(&*metric.val))
+        else if (const auto* value = std::get_if<float>(&*metric.val)) {
+            if (!std::isfinite(*value))
+                return out;
             args.push_back(*value);
-        else if (const auto* value = std::get_if<std::string>(&*metric.val))
+        } else if (const auto* value = std::get_if<std::string>(&*metric.val))
             args.push_back(*value);
         else
             return out;
@@ -60,17 +64,108 @@ static std::string left_pad(std::string text, std::size_t width) {
     return std::string(width - text.size(), ' ') + text;
 }
 
+static std::size_t utf8_codepoint_end(std::string_view text, std::size_t start) {
+    if (start >= text.size())
+        return text.size();
+    std::size_t i = start + 1;
+    while (i < text.size() && (static_cast<unsigned char>(text[i]) & 0xC0u) == 0x80u)
+        ++i;
+    return i;
+}
+
 static void truncate_text(std::string& text, int max_chars) {
-    if (max_chars <= 0 || text.size() <= static_cast<std::size_t>(max_chars))
+    if (max_chars <= 0 || text.empty())
         return;
 
-    if (max_chars <= 3)
-        text.resize(max_chars);
-    else {
-        text.resize(max_chars - 3);
-        text += "...";
-        return;
+    std::vector<std::size_t> ends;
+    for (std::size_t i = 0; i < text.size();) {
+        const std::size_t next = utf8_codepoint_end(text, i);
+        ends.push_back(next);
+        i = next;
     }
+    if (ends.size() <= static_cast<std::size_t>(max_chars))
+        return;
+
+    if (max_chars <= 3) {
+        text.resize(ends[static_cast<std::size_t>(max_chars - 1)]);
+    } else {
+        text.resize(ends[static_cast<std::size_t>(max_chars - 4)]);
+        text += "...";
+    }
+}
+
+static void wrap_text(std::string& text, int max_cols) {
+    if (max_cols <= 0 || text.empty())
+        return;
+
+    std::string result;
+    result.reserve(text.size() + 8);
+    std::size_t line_start = 0;
+    while (line_start <= text.size()) {
+        const std::size_t nl = text.find('\n', line_start);
+        const std::size_t line_end = (nl == std::string::npos) ? text.size() : nl;
+        std::string_view line(text.data() + line_start, line_end - line_start);
+
+        std::size_t pos = 0;
+        while (pos < line.size()) {
+            std::size_t count = 0;
+            std::size_t cur = pos;
+            std::size_t last_space = std::string_view::npos;
+            std::size_t last_delim_after = std::string_view::npos;
+            while (cur < line.size() && count < static_cast<std::size_t>(max_cols)) {
+                const std::size_t next = utf8_codepoint_end(line, cur);
+                if (next - cur == 1) {
+                    const char ch = line[cur];
+                    if (ch == ' ' || ch == '\t')
+                        last_space = cur;
+                    else if ((ch == '-' || ch == '/' || ch == '_') && next < line.size())
+                        last_delim_after = next;
+                }
+                cur = next;
+                ++count;
+            }
+            if (cur >= line.size()) {
+                result.append(line.substr(pos));
+                break;
+            }
+            if (last_space != std::string_view::npos && last_space > pos) {
+                result.append(line.substr(pos, last_space - pos));
+                result.push_back('\n');
+                pos = last_space + 1;
+                while (pos < line.size() && (line[pos] == ' ' || line[pos] == '\t'))
+                    ++pos;
+            } else if (last_delim_after != std::string_view::npos && last_delim_after > pos) {
+                result.append(line.substr(pos, last_delim_after - pos));
+                result.push_back('\n');
+                pos = last_delim_after;
+            } else {
+                result.append(line.substr(pos, cur - pos));
+                result.push_back('\n');
+                pos = cur;
+            }
+        }
+
+        if (nl == std::string::npos)
+            break;
+        result.push_back('\n');
+        line_start = nl + 1;
+    }
+    text = std::move(result);
+}
+
+static void apply_alias(std::string& text, const MetricRef* ref,
+                        const std::unordered_map<std::string, std::string>& aliases) {
+    if (aliases.empty())
+        return;
+    if (ref) {
+        const std::string key = (ref->a == "GLOBAL") ? ref->b : (ref->a + "." + ref->b);
+        if (const auto it = aliases.find(key); it != aliases.end()) {
+            text = it->second;
+            return;
+        }
+    }
+    if (const auto it = aliases.find(text); it != aliases.end())
+        text = it->second;
 }
 
 static bool parse_gpu_index(const char* key, size_t& index) {
@@ -142,9 +237,12 @@ void Metrics::update() {
             prior_reset_token = reset_token;
         }
         const auto selected_sensors = cfg->get<std::vector<std::string>>("sensors");
+        const bool include_unverified = cfg->get<bool>("include_unverified_sensors");
+        const bool include_unverified_stats = cfg->get<bool>("include_unverified_in_stats");
         hardware_sensors::set_paused(cfg->get<bool>("sensor_stats_paused"));
         hardware_sensors::update(selected_sensors, cfg->get<bool>("sensor_diagnostics"),
-                                 cfg->get<int>("sensor_avg_window_ms"));
+                                 cfg->get<int>("sensor_avg_window_ms"),
+                                 include_unverified, include_unverified_stats);
         const auto clock = std::chrono::steady_clock::now();
         if (auto* out = hardware_csv.configure(cfg->get<bool>("log_hardware_csv"),
                 cfg->get<std::string>("log_directory"), "hardware",
@@ -160,8 +258,11 @@ void Metrics::update() {
                 std::fputs(fmt::format("{},", time).c_str(), out);
                 StatisticsCsv::field(out, id);
                 std::fprintf(out, ",%s,", hardware_sensors::status_code(status));
-                if (entry && status == hardware_sensors::SampleStatus::valid &&
-                    std::isfinite(entry->second.value))
+                const bool value_printable = entry &&
+                    (status == hardware_sensors::SampleStatus::valid ||
+                     (include_unverified && status == hardware_sensors::SampleStatus::unverified)) &&
+                    std::isfinite(entry->second.value);
+                if (value_printable)
                     std::fputs(fmt::format("{}", entry->second.value).c_str(), out);
                 std::fputc(',', out);
                 if (entry)
@@ -189,22 +290,39 @@ void Metrics::update() {
                 continue;
 
             auto gpu_metrics = gpu->get_system_metrics();
-            new_metrics[gpu_index]["LOAD"] = {gpu_metrics.load, "%"};
-            new_metrics[gpu_index]["VRAM_USED"] = {gpu_metrics.vram_used, "GiB"};
-            new_metrics[gpu_index]["GTT_USED"] = {gpu_metrics.gtt_used, "GiB"};
-            new_metrics[gpu_index]["VRAM_TOTAL"] = {gpu_metrics.memory_total, "GiB"};
-            new_metrics[gpu_index]["VRAM_CLOCK"] = {gpu_metrics.memory_clock, "MHz"};
-            if (gpu_metrics.optional_readings & GPU_MEMORY_TEMP)
-                new_metrics[gpu_index]["VRAM_TEMP"] = {gpu_metrics.memory_temp, "°C"};
-            new_metrics[gpu_index]["TEMP"] = {gpu_metrics.temperature, "°C"};
-            if (gpu_metrics.optional_readings & GPU_JUNCTION_TEMP)
-                new_metrics[gpu_index]["JUNCTION_TEMP"] = {gpu_metrics.junction_temperature, "°C"};
-            new_metrics[gpu_index]["CORE_CLOCK"] = {gpu_metrics.core_clock, "MHz"};
-            new_metrics[gpu_index]["VOLTAGE"] = {gpu_metrics.voltage, "mV"};
-            new_metrics[gpu_index]["POWER"] = {(int)gpu_metrics.power_usage, "W"};
-            new_metrics[gpu_index]["POWER_LIMIT"] = {(int)gpu_metrics.power_limit, "W"};
-            if (gpu_metrics.optional_readings & GPU_FAN_SPEED)
-                new_metrics[gpu_index]["FAN_SPEED"] = {gpu_metrics.fan_speed, gpu_metrics.fan_rpm ? "RPM" : "%"};
+            const unsigned opt = gpu_metrics.optional_readings;
+            auto gpu_opt_int = [&](const char* key, unsigned bit, int val, const char* unit) {
+                if (opt & bit)
+                    new_metrics[gpu_index][key] = {val, unit};
+                else
+                    new_metrics[gpu_index][key] = {std::nullopt, unit};
+            };
+            auto gpu_opt_float = [&](const char* key, unsigned bit, float val, const char* unit) {
+                if ((opt & bit) && std::isfinite(val))
+                    new_metrics[gpu_index][key] = {val, unit};
+                else
+                    new_metrics[gpu_index][key] = {std::nullopt, unit};
+            };
+            gpu_opt_int("LOAD", GPU_LOAD, gpu_metrics.load, "%");
+            gpu_opt_float("VRAM_USED", GPU_VRAM_USED, gpu_metrics.vram_used, "GiB");
+            gpu_opt_float("GTT_USED", GPU_GTT_USED, gpu_metrics.gtt_used, "GiB");
+            gpu_opt_float("VRAM_TOTAL", GPU_VRAM_TOTAL, gpu_metrics.memory_total, "GiB");
+            gpu_opt_int("VRAM_CLOCK", GPU_VRAM_CLOCK, gpu_metrics.memory_clock, "MHz");
+            gpu_opt_int("VRAM_TEMP", GPU_MEMORY_TEMP, gpu_metrics.memory_temp, "°C");
+            gpu_opt_int("TEMP", GPU_TEMP, gpu_metrics.temperature, "°C");
+            gpu_opt_int("JUNCTION_TEMP", GPU_JUNCTION_TEMP, gpu_metrics.junction_temperature, "°C");
+            gpu_opt_int("CORE_CLOCK", GPU_CORE_CLOCK, gpu_metrics.core_clock, "MHz");
+            gpu_opt_int("VOLTAGE", GPU_VOLTAGE, gpu_metrics.voltage, "mV");
+            if ((opt & GPU_POWER) && std::isfinite(gpu_metrics.power_usage))
+                new_metrics[gpu_index]["POWER"] = {(int)gpu_metrics.power_usage, "W"};
+            else
+                new_metrics[gpu_index]["POWER"] = {std::nullopt, "W"};
+            if ((opt & GPU_POWER_LIMIT) && std::isfinite(gpu_metrics.power_limit))
+                new_metrics[gpu_index]["POWER_LIMIT"] = {(int)gpu_metrics.power_limit, "W"};
+            else
+                new_metrics[gpu_index]["POWER_LIMIT"] = {std::nullopt, "W"};
+            gpu_opt_int("FAN_SPEED", GPU_FAN_SPEED, gpu_metrics.fan_speed,
+                        gpu_metrics.fan_rpm ? "RPM" : "%");
 
             for (const auto& client : clients) {
                 const auto process = gpu->get_process_metrics(client->pid);
@@ -217,35 +335,48 @@ void Metrics::update() {
 
         cpu.poll();
         auto cpu_metrics = cpu.get_info();
-        new_metrics["CPU"]["LOAD"] = {cpu_metrics.load, "%"};
-        new_metrics["CPU"]["FREQ"] = {cpu_metrics.frequency, "MHz"};
-        new_metrics["CPU"]["TEMP"] = {cpu_metrics.temp, "°C"};
-        new_metrics["CPU"]["POWER"] = {(int)cpu_metrics.power, "W"};
-        new_metrics["CPU"]["UNCORE_POWER"] = {(int)cpu_metrics.uncore_power, "W"};
+        new_metrics["CPU"]["LOAD"] = cpu_metrics.has_load
+            ? Metric{cpu_metrics.load, "%"} : Metric{std::nullopt, "%"};
+        new_metrics["CPU"]["FREQ"] = cpu_metrics.has_frequency
+            ? Metric{cpu_metrics.frequency, "MHz"} : Metric{std::nullopt, "MHz"};
+        new_metrics["CPU"]["TEMP"] = cpu_metrics.has_temp
+            ? Metric{cpu_metrics.temp, "°C"} : Metric{std::nullopt, "°C"};
+        new_metrics["CPU"]["POWER"] = cpu_metrics.has_power
+            ? Metric{(int)cpu_metrics.power, "W"} : Metric{std::nullopt, "W"};
+        new_metrics["CPU"]["UNCORE_POWER"] = cpu_metrics.has_uncore_power
+            ? Metric{(int)cpu_metrics.uncore_power, "W"} : Metric{std::nullopt, "W"};
 
         auto core_metrics = cpu.get_core_info();
 
-        if (!core_metrics.empty()) {
-            const auto max_core = std::max_element(
-                core_metrics.begin(), core_metrics.end(),
-                [](const auto& a, const auto& b) {
-                    return a.load < b.load;
-                }
-            );
-
-            new_metrics["CPU"]["MAX_LOAD"] = {max_core->load, "%"};
+        int max_core_load = 0;
+        bool has_max_core_load = false;
+        for (const auto& core : core_metrics) {
+            if (core.has_load && (!has_max_core_load || core.load > max_core_load)) {
+                max_core_load = core.load;
+                has_max_core_load = true;
+            }
         }
+        new_metrics["CPU"]["MAX_LOAD"] = has_max_core_load
+            ? Metric{max_core_load, "%"} : Metric{std::nullopt, "%"};
 
         for (size_t i = 0; i < core_metrics.size(); i++) {
             const std::string core_index = "CPU" + std::to_string(i);
 
-            new_metrics[core_index]["LOAD"] = {core_metrics[i].load, "%"};
-            new_metrics[core_index]["FREQ"] = {core_metrics[i].frequency, "MHz"};
+            new_metrics[core_index]["LOAD"] = core_metrics[i].has_load
+                ? Metric{core_metrics[i].load, "%"} : Metric{std::nullopt, "%"};
+            new_metrics[core_index]["FREQ"] = core_metrics[i].has_frequency
+                ? Metric{core_metrics[i].frequency, "MHz"} : Metric{std::nullopt, "MHz"};
         }
 
-        auto ram_metrics = get_ram_info();
-        for (auto& [k, v] : ram_metrics)
-            new_metrics["RAM"][to_uppercase(k)] = {v, "GiB"};
+        const auto ram_snap = get_ram_snapshot();
+        new_metrics["RAM"]["TOTAL"] = ram_snap.has_total
+            ? Metric{ram_snap.total, "GiB"} : Metric{std::nullopt, "GiB"};
+        new_metrics["RAM"]["USED"] = ram_snap.has_used
+            ? Metric{ram_snap.used, "GiB"} : Metric{std::nullopt, "GiB"};
+        new_metrics["RAM"]["SWAP_USED"] = ram_snap.has_swap_used
+            ? Metric{ram_snap.swap_used, "GiB"} : Metric{std::nullopt, "GiB"};
+        new_metrics["RAM"]["TEMP"] = (ram_snap.temp_c && std::isfinite(*ram_snap.temp_c))
+            ? Metric{*ram_snap.temp_c, "°C"} : Metric{std::nullopt, "°C"};
 
         {
             std::lock_guard lock(m);
@@ -386,6 +517,13 @@ void Metrics::update_client() {
 }
 
 std::string Metrics::system_json_snapshot() {
+    std::vector<std::string> selected_sensors;
+    bool include_unverified = false;
+    if (cfg) {
+        selected_sensors = cfg->get<std::vector<std::string>>("sensors");
+        include_unverified = cfg->get<bool>("include_unverified_sensors");
+    }
+
     std::lock_guard lock(m);
 
     std::vector<std::string> groups;
@@ -416,6 +554,58 @@ std::string Metrics::system_json_snapshot() {
         out += "\"metrics\":";
         out += metrics_to_json(metrics.at(group));
         out.push_back('}');
+    }
+
+    if (!selected_sensors.empty()) {
+        if (!first)
+            out.push_back(',');
+        out += "\"SENSORS\":{\"metrics\":{";
+        bool s_first = true;
+        std::unordered_set<std::string> seen_ids;
+        for (const auto& selection : selected_sensors) {
+            const auto id = std::string(hardware_sensors::parse_selection(selection).id);
+            if (!seen_ids.insert(id).second)
+                continue;
+            if (!s_first)
+                out.push_back(',');
+            s_first = false;
+            const auto entry = hardware_sensors::get(id);
+            const auto status = entry ? entry->second.status : hardware_sensors::SampleStatus::missing;
+            append_json_string(out, id);
+            out += ":{\"value\":";
+            const bool val_ok = entry &&
+                (status == hardware_sensors::SampleStatus::valid ||
+                 (include_unverified && status == hardware_sensors::SampleStatus::unverified)) &&
+                std::isfinite(entry->second.value);
+            if (val_ok)
+                append_json_value(out, entry->second.value);
+            else
+                out += "null";
+            if (entry && !entry->first.unit.empty()) {
+                out += ",\"unit\":";
+                append_json_string(out, entry->first.unit);
+            }
+            out += ",\"status\":";
+            append_json_string(out, hardware_sensors::status_code(status));
+            if (entry) {
+                out += ",\"scale\":";
+                append_json_value(out, entry->first.scale);
+                if (entry->second.minimum && std::isfinite(*entry->second.minimum)) {
+                    out += ",\"min\":";
+                    append_json_value(out, *entry->second.minimum);
+                }
+                if (entry->second.maximum && std::isfinite(*entry->second.maximum)) {
+                    out += ",\"max\":";
+                    append_json_value(out, *entry->second.maximum);
+                }
+                if (entry->second.average && std::isfinite(*entry->second.average)) {
+                    out += ",\"avg\":";
+                    append_json_value(out, *entry->second.average);
+                }
+            }
+            out.push_back('}');
+        }
+        out += "}}";
     }
 
     out += "}}";
@@ -485,13 +675,24 @@ Metric Metrics::get(const char* a, const char* b, const pid_t pid = 0)
         if (!entry)
             return group == "SENSOR_STATUS" ? Metric{std::string("UNAVAILABLE")} : null_out;
         const auto& [sensor, sample] = *entry;
-        if (group == "SENSOR_LABEL")
-            return {sensor.label};
+        if (group == "SENSOR_LABEL") {
+            return {sample.status == SampleStatus::unverified
+                        ? sensor.label + " [UNVERIFIED]"
+                        : sensor.label};
+        }
         if (group == "SENSOR_STATUS")
             return {std::string(status_code(sample.status))};
         std::optional<double> value;
-        if (group == "SENSOR" && sample.status == SampleStatus::valid)
-            value = sample.value;
+        std::string unit = sensor.unit;
+        const bool include_unverified = cfg && cfg->get<bool>("include_unverified_sensors");
+        if (group == "SENSOR") {
+            if (sample.status == SampleStatus::valid) {
+                value = sample.value;
+            } else if (include_unverified && sample.status == SampleStatus::unverified) {
+                value = sample.value;
+                unit = sensor.unit.empty() ? "[UNVERIFIED]" : sensor.unit + " [UNVERIFIED]";
+            }
+        }
         else if (group == "SENSOR_MIN")
             value = sample.minimum;
         else if (group == "SENSOR_MAX")
@@ -500,7 +701,7 @@ Metric Metrics::get(const char* a, const char* b, const pid_t pid = 0)
             value = sample.average;
         if (value && std::isfinite(*value) &&
             std::abs(*value) <= std::numeric_limits<float>::max())
-            return {static_cast<float>(*value), sensor.unit};
+            return {static_cast<float>(*value), std::move(unit)};
         return null_out;
     }
 
@@ -553,8 +754,7 @@ Metric Metrics::get(const char* a, const char* b, const pid_t pid = 0)
             return itB->second;
     }
 
-    // TODO Add ram temp
-    // SPDLOG_ERROR("Metric does not exist {} {}", a, b);
+    // Missing/unknown metric query falls through to null_out
     return null_out;
 }
 
@@ -568,6 +768,7 @@ void Metrics::populate_tables(const std::vector<std::shared_ptr<Client>>& client
         std::shared_lock lock(cfg->m);
         local = *cfg->hud;
     }
+    const auto aliases = cfg->get_aliases();
 
     for (const auto& client : clients) {
         Renderer* renderer = nullptr;
@@ -588,7 +789,7 @@ void Metrics::populate_tables(const std::vector<std::shared_ptr<Client>>& client
             HudWindow out_window;
             out_window.background = window.background;
             out_window.position = window.position;
-            assign_values(&window.table, client->pid, &out_window.table);
+            assign_values(&window.table, client->pid, &out_window.table, aliases);
             out.windows.push_back(std::move(out_window));
         }
 
@@ -596,7 +797,8 @@ void Metrics::populate_tables(const std::vector<std::shared_ptr<Client>>& client
     }
 }
 
-void Metrics::assign_values(hudTable* t, pid_t pid, hudTable* render_table) {
+void Metrics::assign_values(hudTable* t, pid_t pid, hudTable* render_table,
+                            const std::unordered_map<std::string, std::string>& aliases) {
     render_table->rows.clear();
     render_table->font = t->font;
     render_table->cols = t->cols;
@@ -623,6 +825,8 @@ void Metrics::assign_values(hudTable* t, pid_t pid, hudTable* render_table) {
                 out.vec = color.get(tc.color);
                 out.text = tc.text;
                 out.style = tc.style;
+                apply_alias(out.text, nullptr, aliases);
+                wrap_text(out.text, out.style.wrap);
                 truncate_text(out.text, out.style.truncate);
 
                 parsed_row.push_back(std::move(out));
@@ -635,7 +839,7 @@ void Metrics::assign_values(hudTable* t, pid_t pid, hudTable* render_table) {
                     values.push_back(get(ref.a.c_str(), ref.b.c_str(), pid));
                 out = format_metrics(*fc, values);
                 out.vec = color.get(fc->color);
-                truncate_text(out.text, out.style.truncate);
+                wrap_text(out.text, out.style.wrap);
                 parsed_row.push_back(std::move(out));
                 continue;
             }
@@ -654,17 +858,23 @@ void Metrics::assign_values(hudTable* t, pid_t pid, hudTable* render_table) {
                     continue;
                 }
 
-                if (metric.val && std::holds_alternative<std::string>(*metric.val))
+                if (metric.val && std::holds_alternative<std::string>(*metric.val)) {
                     out.text = std::get<std::string>(*metric.val);
+                    apply_alias(out.text, &vc.ref, aliases);
+                    wrap_text(out.text, out.style.wrap);
+                    truncate_text(out.text, out.style.truncate);
+                }
 
                 if (metric.val && std::holds_alternative<float>(*metric.val)) {
                     value = std::get<float>(*metric.val);
-                    if (vc.unit_override)
-                        out.unit = vc.unit;
-                    else
-                        out.unit = metric.unit;
+                    if (std::isfinite(value)) {
+                        if (vc.unit_override)
+                            out.unit = vc.unit;
+                        else
+                            out.unit = metric.unit;
 
-                    format_into(out.text, "%.*f", vc.precision, value);
+                        format_into(out.text, "%.*f", vc.precision, value);
+                    }
                 }
 
                 if (metric.val && std::holds_alternative<int>(*metric.val)) {
@@ -678,16 +888,15 @@ void Metrics::assign_values(hudTable* t, pid_t pid, hudTable* render_table) {
                 }
 
                 if (metric.val && std::holds_alternative<uint64_t>(*metric.val)) {
-                    const uint64_t i_value = std::get<uint64_t>(*metric.val);
+                    const uint64_t u_value = std::get<uint64_t>(*metric.val);
 
                     if (vc.unit_override)
                         out.unit = vc.unit;
                     else
                         out.unit = metric.unit;
 
-                    out.text = std::to_string(i_value);
+                    out.text = std::to_string(u_value);
                 }
-                truncate_text(out.text, out.style.truncate);
                 parsed_row.push_back(std::move(out));
                 continue;
             }
@@ -708,22 +917,44 @@ void Metrics::assign_values(hudTable* t, pid_t pid, hudTable* render_table) {
             if (std::holds_alternative<ProgressCell>(c)) {
                 auto& pc = std::get<ProgressCell>(c);
 
-                auto metric_float = [&](const MetricRef& ref, float fallback, std::string* unit = nullptr) -> float {
+                auto metric_float = [&](const MetricRef& ref, float fallback,
+                                        std::string* unit = nullptr,
+                                        bool* found = nullptr) -> float {
                     Metric metric = get(ref.a.c_str(), ref.b.c_str(), pid);
-                    if (!metric.val)
+                    if (!metric.val) {
+                        if (found)
+                            *found = false;
                         return fallback;
+                    }
 
                     if (unit && unit->empty())
                         *unit = metric.unit;
 
-                    if (std::holds_alternative<float>(*metric.val))
-                        return std::get<float>(*metric.val);
+                    if (std::holds_alternative<float>(*metric.val)) {
+                        const float v = std::get<float>(*metric.val);
+                        if (!std::isfinite(v)) {
+                            if (found)
+                                *found = false;
+                            return fallback;
+                        }
+                        if (found)
+                            *found = true;
+                        return v;
+                    }
 
-                    if (std::holds_alternative<int>(*metric.val))
+                    if (std::holds_alternative<int>(*metric.val)) {
+                        if (found)
+                            *found = true;
                         return static_cast<float>(std::get<int>(*metric.val));
+                    }
 
-                    if (std::holds_alternative<uint64_t>(*metric.val))
+                    if (std::holds_alternative<uint64_t>(*metric.val)) {
+                        if (found)
+                            *found = true;
                         return static_cast<float>(std::get<uint64_t>(*metric.val));
+                    }
+                    if (found)
+                        *found = false;
                     return fallback;
                 };
 
@@ -736,9 +967,14 @@ void Metrics::assign_values(hudTable* t, pid_t pid, hudTable* render_table) {
 
                 ProgressCell progress = pc;
                 progress.unit = pc.unit;
-                progress.value = metric_float(pc.ref, 0.0f, pc.unit_override ? nullptr : &progress.unit);
+                bool has_val = false;
+                progress.value = metric_float(pc.ref, 0.0f,
+                    pc.unit_override ? nullptr : &progress.unit, &has_val);
+                progress.has_value = has_val;
                 progress.min_value = resolve_bound(pc.min, 0.0f);
                 progress.max_value = resolve_bound(pc.max, 100.0f);
+                if (!has_val)
+                    progress.value = progress.min_value;
                 progress.vec = color.get(pc.color);
                 progress.background_vec = color.get(pc.background_color);
 
@@ -751,10 +987,8 @@ void Metrics::assign_values(hudTable* t, pid_t pid, hudTable* render_table) {
 
                     const float range = progress.max_value - progress.min_value;
                     const float normalized = range == 0.0f ? 0.0f : (progress.value - progress.min_value) / range;
-                    const std::string value = formatted(progress.value);
                     const std::string min = formatted(progress.min_value);
                     const std::string max = formatted(progress.max_value);
-                    const std::string percent = formatted(normalized * 100.0f);
                     const std::string reserve_value = progress.unit == "%" ? "100" : (min.size() > max.size() ? min : max);
                     const std::string reserve_percent = "100";
 
@@ -767,10 +1001,14 @@ void Metrics::assign_values(hudTable* t, pid_t pid, hudTable* render_table) {
                         return text;
                     };
 
-                    progress.text = render_text(left_pad(value, reserve_value.size()), left_pad(percent, reserve_percent.size()));
+                    if (has_val) {
+                        const std::string value = formatted(progress.value);
+                        const std::string percent = formatted(normalized * 100.0f);
+                        progress.text = render_text(left_pad(value, reserve_value.size()), left_pad(percent, reserve_percent.size()));
+                    } else {
+                        progress.text.clear();
+                    }
                     progress.layout_text = render_text(reserve_value, reserve_percent);
-                    truncate_text(progress.text, progress.style.truncate);
-                    truncate_text(progress.layout_text, progress.style.truncate);
                 }
 
                 parsed_row.push_back(Cell{std::move(progress)});
@@ -781,11 +1019,14 @@ void Metrics::assign_values(hudTable* t, pid_t pid, hudTable* render_table) {
                 auto& ec = std::get<ExecCell>(c);
                 auto [valid, text] = exec.get(ec.command);
                 out.vec = color.get(ec.color);
-                if (valid)
+                if (valid) {
                     out.text = std::move(text);
+                    apply_alias(out.text, nullptr, aliases);
+                    wrap_text(out.text, ec.style.wrap);
+                    truncate_text(out.text, ec.style.truncate);
+                }
                 out.unit = ec.unit;
                 out.style = ec.style;
-                truncate_text(out.text, out.style.truncate);
 
                 parsed_row.push_back(std::move(out));
                 continue;
@@ -799,7 +1040,7 @@ void Metrics::assign_values(hudTable* t, pid_t pid, hudTable* render_table) {
                 TableCell out_table;
                 out_table.table = std::make_shared<hudTable>();
                 out_table.style = tc.style;
-                assign_values(tc.table.get(), pid, out_table.table.get());
+                assign_values(tc.table.get(), pid, out_table.table.get(), aliases);
                 parsed_row.push_back(Cell{std::move(out_table)});
                 continue;
             }

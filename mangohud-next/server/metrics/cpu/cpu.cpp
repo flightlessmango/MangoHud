@@ -123,29 +123,45 @@ void CPU::poll_load() {
         if (prev_total_times.size() <= i)
             prev_total_times.push_back({});
 
-        float idle_time_delta  = idle_time  - prev_idle_times[i];
-        float total_time_delta = total_time - prev_total_times[i];
-        float utilization      = 100.0 * (1.f - idle_time_delta / total_time_delta);
+        if (prev_load_valid.size() <= i)
+            prev_load_valid.push_back(false);
+
+        const bool had_prev = prev_load_valid[i];
+        const uint64_t prev_idle = prev_idle_times[i];
+        const uint64_t prev_total = prev_total_times[i];
 
         prev_idle_times[i]  = idle_time;
         prev_total_times[i] = total_time;
+        prev_load_valid[i]  = true;
 
-        if (i == 0)
+        if (!had_prev || total_time <= prev_total || idle_time < prev_idle)
+            continue;
+
+        const float idle_time_delta  = static_cast<float>(idle_time - prev_idle);
+        const float total_time_delta = static_cast<float>(total_time - prev_total);
+        const float utilization      = std::clamp(100.0f * (1.f - idle_time_delta / total_time_delta), 0.f, 100.f);
+
+        if (i == 0) {
             info.load = std::round(utilization);
-        else {
+            info.has_load = true;
+        } else {
             cores[i - 1].load = std::round(utilization);
+            cores[i - 1].has_load = true;
         }
     }
 }
 
 void CPU::poll_frequency() {
-    if (!ifs_cpuinfo.is_open())
+    if (!ifs_cpuinfo.is_open()) {
+        info.has_frequency = false;
         return;
+    }
 
     ifs_cpuinfo.clear();
     ifs_cpuinfo.seekg(0);
 
     size_t cur_core = 0;
+    bool any_freq = false;
 
     for (std::string line; std::getline(ifs_cpuinfo, line);) {
         if (line.empty() || line.find(":") + 1 == line.length())
@@ -160,30 +176,45 @@ void CPU::poll_frequency() {
         if (cores.size() < cur_core + 1)
             cores.push_back({});
 
-        cores[cur_core].frequency = std::round(std::stof(val));
+        try {
+            const float mhz = std::stof(val);
+            if (std::isfinite(mhz) && mhz >= 0.f) {
+                cores[cur_core].frequency = std::round(mhz);
+                cores[cur_core].has_frequency = true;
+                any_freq = true;
+            }
+        } catch (...) {
+        }
         cur_core++;
     }
 
     // cpu frequency is equal to maximum frequency of one of its cores
     int max_frequency = 0;
     for (core_info_t& core : cores)
-        if (core.frequency > max_frequency)
+        if (core.has_frequency && core.frequency > max_frequency)
             max_frequency = core.frequency;
 
     info.frequency = max_frequency;
+    info.has_frequency = any_freq;
 }
 
 void CPU::poll_power_usage() {
-    if (!power_usage)
+    if (!power_usage) {
+        info.has_power = false;
+        info.has_uncore_power = false;
         return;
+    }
 
     power_usage->poll();
     info.power = power_usage->get_power_usage();
     info.uncore_power = power_usage->get_uncore_power_usage();
+    info.has_power = power_usage->has_power_usage() && std::isfinite(info.power);
+    info.has_uncore_power = power_usage->has_uncore_power_usage() && std::isfinite(info.uncore_power);
 }
 
 void CPU::poll_temperature() {
     info.temp = temperature.get_temperature();
+    info.has_temp = temperature.has_temperature();
 }
 
 void CPUPower::poll() {

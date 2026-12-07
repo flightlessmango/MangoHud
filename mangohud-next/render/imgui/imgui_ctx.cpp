@@ -67,17 +67,19 @@ static void draw_content(const HudLayout& layout, ImVec2 origin) {
     for (const auto& row : layout.rows)
         for (const auto& cell : row.cells) {
             if (const auto* progress = std::get_if<ProgressCell>(cell.cell)) {
-                auto bar = cell.progress;
-                bar.Translate(origin);
-                const float range = progress->max_value - progress->min_value;
-                const float fraction =
-                    range == 0.0f
-                        ? 0.0f
-                        : std::clamp((progress->value - progress->min_value) / range, 0.0f, 1.0f);
-                bar.Max.x = bar.Min.x + bar.GetWidth() * fraction;
-                if (bar.GetWidth() > 0.0f && bar.GetHeight() > 0.0f)
-                    draw.AddRectFilled(bar.Min, bar.Max,
-                                       ImGui::ColorConvertFloat4ToU32(progress->vec));
+                if (progress->has_value) {
+                    auto bar = cell.progress;
+                    bar.Translate(origin);
+                    const float range = progress->max_value - progress->min_value;
+                    const float fraction =
+                        range == 0.0f
+                            ? 0.0f
+                            : std::clamp((progress->value - progress->min_value) / range, 0.0f, 1.0f);
+                    bar.Max.x = bar.Min.x + bar.GetWidth() * fraction;
+                    if (bar.GetWidth() > 0.0f && bar.GetHeight() > 0.0f)
+                        draw.AddRectFilled(bar.Min, bar.Max,
+                                           ImGui::ColorConvertFloat4ToU32(progress->vec));
+                }
             }
             for (const auto& run : cell.text)
                 draw_text(run, origin);
