@@ -191,6 +191,10 @@ private:
         {"benchmark", Spec{Bool, false}},
         {"benchmark_paused", Spec{Bool, false}},
         {"statistics_reset_token", Spec{Int, 0}},
+        {"log_directory", Spec{String, std::string{}}},
+        {"log_hardware_csv", Spec{Bool, false}},
+        {"log_frame_csv", Spec{Bool, false}},
+        {"log_hardware_interval_ms", Spec{Int, 1000}},
     };
 
     static std::optional<Value> to_value(const Spec& spec, const YAML::Node& n)

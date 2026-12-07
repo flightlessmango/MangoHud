@@ -18,14 +18,14 @@ public:
     };
 
     // Skip gaps rather than treating an inferred average as an observed frame.
-    void observe(uint64_t seq, uint64_t ns) {
+    std::optional<double> observe(uint64_t seq, uint64_t ns) {
         if (previous && seq <= previous->seq && ns <= previous->ns)
-            return;
+            return std::nullopt;
         const auto old = previous;
         previous = Stamp{seq, ns};
         if (!old || old->seq == UINT64_MAX || seq != old->seq + 1 ||
             ns <= old->ns || ns - old->ns > 500'000'000)
-            return;
+            return std::nullopt;
         const double ms = (ns - old->ns) / 1e6;
         if (result.count == 0)
             result.min_ms = result.max_ms = ms;
@@ -35,6 +35,7 @@ public:
         ++result.count;
         if (samples.size() < max_samples)
             samples.push_back(static_cast<float>(ms));
+        return ms;
     }
 
     void baseline(uint64_t seq, uint64_t ns) { previous = Stamp{seq, ns}; }

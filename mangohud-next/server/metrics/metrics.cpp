@@ -1,6 +1,7 @@
 #include "metrics.h"
 #include "sensor_catalog.h"
 #include "frame_benchmark.h"
+#include "statistics_csv.h"
 #include <map>
 #include "memory.hpp"
 #include <variant>
@@ -131,16 +132,43 @@ void Metrics::add_client_pid(pid_t pid) {
 
 void Metrics::update() {
     int prior_reset_token = 0;
+    StatisticsCsv hardware_csv;
+    std::chrono::steady_clock::time_point next_hardware_log{};
     while (!stop.load()) {
         const auto reset_token = cfg->get<int>("statistics_reset_token");
         if (reset_token != prior_reset_token) {
             hardware_sensors::reset_stats();
             prior_reset_token = reset_token;
         }
+        const auto selected_sensors = cfg->get<std::vector<std::string>>("sensors");
         hardware_sensors::set_paused(cfg->get<bool>("sensor_stats_paused"));
-        hardware_sensors::update(cfg->get<std::vector<std::string>>("sensors"),
-                                 cfg->get<bool>("sensor_diagnostics"),
+        hardware_sensors::update(selected_sensors, cfg->get<bool>("sensor_diagnostics"),
                                  cfg->get<int>("sensor_avg_window_ms"));
+        const auto clock = std::chrono::steady_clock::now();
+        if (auto* out = hardware_csv.configure(cfg->get<bool>("log_hardware_csv"),
+                cfg->get<std::string>("log_directory"), "hardware",
+                "unix_ms,sensor_id,status,value,unit\n"); out && clock >= next_hardware_log) {
+            next_hardware_log = clock + std::chrono::milliseconds(
+                std::max(500, cfg->get<int>("log_hardware_interval_ms")));
+            const auto time = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::system_clock::now().time_since_epoch()).count();
+            for (const auto& selection : selected_sensors) {
+                const auto id = hardware_sensors::parse_selection(selection).id;
+                const auto entry = hardware_sensors::get(id);
+                const auto status = entry ? entry->second.status : hardware_sensors::SampleStatus::missing;
+                std::fputs(fmt::format("{},", time).c_str(), out);
+                StatisticsCsv::field(out, id);
+                std::fprintf(out, ",%s,", hardware_sensors::status_code(status));
+                if (entry && status == hardware_sensors::SampleStatus::valid &&
+                    std::isfinite(entry->second.value))
+                    std::fputs(fmt::format("{}", entry->second.value).c_str(), out);
+                std::fputc(',', out);
+                if (entry)
+                    StatisticsCsv::field(out, entry->first.unit);
+                std::fputc('\n', out);
+            }
+            std::fflush(out);
+        }
         MetricTable new_metrics;
         std::unordered_map<pid_t, MetricTable> new_gpu_metrics;
         const auto clients = snapshot(ipc.clients, ipc.clients_mtx);
@@ -224,6 +252,7 @@ void Metrics::update() {
 void Metrics::update_client() {
     struct ClientBenchmark {
         FrameBenchmark data;
+        StatisticsCsv csv;
         bool needs_baseline = true;
     };
     std::map<std::weak_ptr<Client>, ClientBenchmark, std::owner_less<>> benchmarks;
@@ -231,6 +260,8 @@ void Metrics::update_client() {
     while (!stop.load()) {
         const bool benchmark_enabled = cfg->get<bool>("benchmark");
         const bool benchmark_paused = cfg->get<bool>("benchmark_paused");
+        const bool log_frames = cfg->get<bool>("log_frame_csv");
+        const auto log_directory = log_frames ? cfg->get<std::string>("log_directory") : std::string{};
         const auto reset_token = cfg->get<int>("statistics_reset_token");
         if (reset_token != prior_reset_token || !benchmark_enabled) {
             benchmarks.clear();
@@ -246,7 +277,7 @@ void Metrics::update_client() {
 
         for (const auto& client : clients) {
             auto& metrics = new_metrics[std::to_string(client->pid)];
-            std::lock_guard lock(client->m);
+            std::unique_lock lock(client->m);
 
             auto& frame_stats = client->stats_for(SampleType::Frame);
             auto& refresh_stats = client->stats_for(SampleType::Refresh);
@@ -290,6 +321,7 @@ void Metrics::update_client() {
             metrics["FRAME_COUNT"] = {frame_stats.frame_count()};
             if (benchmark_enabled) {
                 auto& bench = benchmarks[std::weak_ptr<Client>(client)];
+                std::vector<std::pair<Sample, double>> log_rows;
                 {
                     std::lock_guard frame_lock(frame_stats.m);
                     if (benchmark_paused || bench.needs_baseline) {
@@ -300,8 +332,11 @@ void Metrics::update_client() {
                         bench.needs_baseline = benchmark_paused;
                     } else {
                         for (const auto& frame : frame_stats.samples) {
-                            if (!bench.data.already_seen(frame.seq, frame.t_ns))
-                                bench.data.observe(frame.seq, frame.t_ns);
+                            if (bench.data.already_seen(frame.seq, frame.t_ns))
+                                continue;
+                            const auto ms = bench.data.observe(frame.seq, frame.t_ns);
+                            if (log_frames && ms)
+                                log_rows.emplace_back(frame, *ms);
                         }
                     }
                 }
@@ -321,6 +356,14 @@ void Metrics::update_client() {
                         metrics["BENCHMARK_FPS_LOW_1"] = {static_cast<float>(*summary.low_1), "FPS"};
                     if (summary.low_01)
                         metrics["BENCHMARK_FPS_LOW_01"] = {static_cast<float>(*summary.low_01), "FPS"};
+                }
+                const auto pid = client->pid;
+                lock.unlock();
+                if (auto* out = bench.csv.configure(log_frames, log_directory,
+                        "frames-" + std::to_string(pid), "monotonic_ns,sequence,frametime_ms,fps\n")) {
+                    for (const auto& [frame, ms] : log_rows)
+                        std::fputs(fmt::format("{},{},{},{}\n", frame.t_ns, frame.seq,
+                                              ms, 1000 / ms).c_str(), out);
                 }
             }
         }
