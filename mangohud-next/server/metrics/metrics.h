@@ -9,6 +9,7 @@
 #include "gpu/gpus.hpp"
 #include "cpu/cpu.hpp"
 #include "exec.h"
+#include "process_info.h"
 #include "../../ipc/ipc.h"
 #include "../../render/colors.h"
 
@@ -51,6 +52,7 @@ private:
     std::atomic<bool> stop {false};
     ColorCache color;
     Exec exec;
+    process_info::ProcessInfoProvider process_info;
     MetricTable metrics;
     MetricTable client_metrics;
     std::unordered_map<pid_t, MetricTable> client_gpu_metrics;

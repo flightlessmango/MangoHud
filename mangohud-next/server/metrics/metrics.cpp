@@ -126,6 +126,7 @@ Metrics::Metrics(IPCServer& ipc, std::shared_ptr<Config> cfg_) : cfg(cfg_), ipc(
 }
 
 void Metrics::add_client_pid(pid_t pid) {
+    process_info.invalidate_pid(pid);
     for (const auto& gpu : gpus.available())
         gpu->add_pid(pid);
 }
@@ -172,6 +173,13 @@ void Metrics::update() {
         MetricTable new_metrics;
         std::unordered_map<pid_t, MetricTable> new_gpu_metrics;
         const auto clients = snapshot(ipc.clients, ipc.clients_mtx);
+        {
+            std::vector<pid_t> active_pids;
+            active_pids.reserve(clients.size());
+            for (const auto& client : clients)
+                active_pids.push_back(client->pid);
+            process_info.prune_clients(active_pids);
+        }
         const auto now = std::chrono::steady_clock::now();
         for (const auto& [i, gpu] : enumerate(gpus.available())) {
             const std::string gpu_index = "GPU" + std::to_string(i);
@@ -497,7 +505,14 @@ Metric Metrics::get(const char* a, const char* b, const pid_t pid = 0)
     }
 
     if (std::strcmp(a, "GLOBAL") == 0) {
-        if (const char* command = Exec::value_command(to_uppercase(b))) {
+        const std::string key = to_uppercase(b);
+        const auto native = process_info.get(key, pid);
+        if (native.handled) {
+            if (native.value)
+                return {*native.value};
+            return null_out;
+        }
+        if (const char* command = Exec::value_command(key)) {
             std::string resolved_command = command;
             replace_all(resolved_command, "{pid}", std::to_string(pid));
 
