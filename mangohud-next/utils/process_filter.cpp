@@ -23,15 +23,14 @@ std::string ascii_lower(std::string_view sv) {
 }
 
 std::string strip_yaml_quotes(std::string_view sv) {
-    sv = trim_copy(std::string(sv));
-    if (sv.size() >= 2) {
-        if ((sv.front() == '"' && sv.back() == '"') ||
-            (sv.front() == '\'' && sv.back() == '\'')) {
-            sv.remove_prefix(1);
-            sv.remove_suffix(1);
+    std::string trimmed = trim_copy(std::string(sv));
+    if (trimmed.size() >= 2) {
+        if ((trimmed.front() == '"' && trimmed.back() == '"') ||
+            (trimmed.front() == '\'' && trimmed.back() == '\'')) {
+            return trimmed.substr(1, trimmed.size() - 2);
         }
     }
-    return std::string(sv);
+    return trimmed;
 }
 
 std::string strip_yaml_comment(std::string_view line) {
