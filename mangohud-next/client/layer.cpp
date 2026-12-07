@@ -13,9 +13,11 @@
 #include "x11.h"
 #include "../render/colors.h"
 #include "wayland_color.h"
+#include "process_filter.h"
 
 
 static char pendingEngineName[VK_MAX_DESCRIPTION_SIZE]{'\0'};
+static std::atomic<bool> engine_blacklisted{false};
 std::unique_ptr<Layer> layer;
 static std::unique_ptr<Wayland> wayland;
 static std::unique_ptr<X11> x11;
@@ -62,6 +64,9 @@ public:
         const VkAllocationCallbacks* pAllocator,
         VkDevice* pDevice)
     {
+        if (engine_blacklisted.load(std::memory_order_acquire))
+            return dispatch->CreateDevice(physicalDevice, pCreateInfo, pAllocator, pDevice);
+
         std::vector<const char*> exts;
         exts.reserve((pCreateInfo ? pCreateInfo->enabledExtensionCount : 0) + 8);
 
@@ -132,8 +137,17 @@ public:
         const VkAllocationCallbacks*    pAllocator,
         VkInstance*                     pInstance)
     {
-        if (pCreateInfo && pCreateInfo->pApplicationInfo && pCreateInfo->pApplicationInfo->pEngineName)
+        if (pCreateInfo && pCreateInfo->pApplicationInfo && pCreateInfo->pApplicationInfo->pEngineName) {
             std::snprintf(pendingEngineName, sizeof(pendingEngineName), "%s", pCreateInfo->pApplicationInfo->pEngineName);
+            if (mangohud_filter::is_engine_blacklisted(pendingEngineName) &&
+                !mangohud_filter::is_process_allowlisted_local()) {
+                SPDLOG_DEBUG("disabling MangoHud Next for blacklisted Vulkan engine '{}'", pendingEngineName);
+                engine_blacklisted.store(true, std::memory_order_release);
+                return pfnCreateInstance(pCreateInfo, pAllocator, pInstance);
+            }
+        }
+        if (engine_blacklisted.load(std::memory_order_acquire))
+            return pfnCreateInstance(pCreateInfo, pAllocator, pInstance);
 
         std::vector<const char*> exts;
         exts.reserve((pCreateInfo ? pCreateInfo->enabledExtensionCount : 0) + 8);
@@ -181,7 +195,7 @@ public:
                                      const VkAllocationCallbacks *pAllocator, VkSurfaceKHR *pSurface)
     {
         VkResult r = dispatch->CreateWaylandSurfaceKHR(instance, pCreateInfo, pAllocator, pSurface);
-        if (r != VK_SUCCESS)
+        if (r != VK_SUCCESS || engine_blacklisted.load(std::memory_order_acquire))
             return r;
         if (!layer) layer = std::make_unique<Layer>();
         if (!wayland) wayland = std::make_unique<Wayland>(layer->ipc);
@@ -195,7 +209,7 @@ public:
                                         const VkAllocationCallbacks* allocator, VkSurfaceKHR* surface)
     {
         auto result = dispatch->CreateXlibSurfaceKHR(instance, info, allocator, surface);
-        if (result == VK_SUCCESS) {
+        if (result == VK_SUCCESS && !engine_blacklisted.load(std::memory_order_acquire)) {
             if (!layer) layer = std::make_unique<Layer>();
             if (!x11) x11 = std::make_unique<X11>(layer->ipc);
             x11->set_window(info->window, DisplayString(info->dpy));
@@ -209,7 +223,7 @@ public:
                                        const VkAllocationCallbacks* allocator, VkSurfaceKHR* surface)
     {
         auto result = dispatch->CreateXcbSurfaceKHR(instance, info, allocator, surface);
-        if (result == VK_SUCCESS) {
+        if (result == VK_SUCCESS && !engine_blacklisted.load(std::memory_order_acquire)) {
             if (!layer) layer = std::make_unique<Layer>();
             if (!x11) x11 = std::make_unique<X11>(layer->ipc);
             // TODO: we assume the application's XCB connection uses $DISPLAY. If it connects
@@ -267,6 +281,9 @@ public:
         const VkAllocationCallbacks* pAllocator,
         VkSwapchainKHR* pSwapchain)
     {
+        if (engine_blacklisted.load(std::memory_order_acquire))
+            return pDispatch->CreateSwapchainKHR(pDispatch->Device, pCreateInfo, pAllocator, pSwapchain);
+
         VkSwapchainCreateInfoKHR create_info = *pCreateInfo;
 #ifdef VK_EXT_present_timing
         auto timing_config = PresentationTiming::prepare_swapchain(pDispatch, create_info);
@@ -345,6 +362,10 @@ public:
     VkSwapchainKHR swapchain,
     const VkAllocationCallbacks* pAllocator)
     {
+        if (engine_blacklisted.load(std::memory_order_acquire) || !layer) {
+            pDispatch->DestroySwapchainKHR(pDispatch->Device, swapchain, pAllocator);
+            return;
+        }
 #ifdef VK_EXT_present_timing
         if (layer)
             layer->timing.retire(swapchain);
@@ -367,6 +388,9 @@ public:
         VkQueue queue,
         const VkPresentInfoKHR* pPresentInfo)
     {
+        if (engine_blacklisted.load(std::memory_order_acquire))
+            return pDispatch->QueuePresentKHR(queue, pPresentInfo);
+
         auto sc = layer && pPresentInfo->swapchainCount > 0
             ? layer->get_swapchain_data(pPresentInfo->pSwapchains[0]) : nullptr;
         if (sc)
@@ -459,6 +483,8 @@ public:
         VkQueue* pQueue)
     {
         pDispatch->GetDeviceQueue(device, queueFamilyIndex, queueIndex, pQueue);
+        if (engine_blacklisted.load(std::memory_order_acquire))
+            return;
         if (!layer) layer = std::make_unique<Layer>();
         {
             std::lock_guard lock(layer->q_family_mtx);
@@ -472,6 +498,8 @@ public:
                                 VkQueue* pQueue)
     {
         pDispatch->GetDeviceQueue2(device, pQueueInfo, pQueue);
+        if (engine_blacklisted.load(std::memory_order_acquire))
+            return;
         if (!layer) layer = std::make_unique<Layer>();
         {
             std::lock_guard lock(layer->q_family_mtx);
@@ -499,6 +527,8 @@ public:
     template<typename Acquire>
     static VkResult acquire_limited(VkSwapchainKHR swapchain, uint64_t timeout,
                                     Acquire&& driver) {
+        if (engine_blacklisted.load(std::memory_order_acquire) || !layer)
+            return driver(timeout);
         const float fps = layer ? layer->ipc->fps_limit.load(std::memory_order_relaxed) : 0;
         const int64_t interval = fps > 0 ? static_cast<int64_t>(1'000'000'000.0 / fps) : 0;
         if (interval <= 0 || timeout == 0)

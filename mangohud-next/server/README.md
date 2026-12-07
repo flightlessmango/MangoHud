@@ -54,6 +54,10 @@ The config file is watched while MangoHud Next is running. Changes are reloaded 
 | `fps_limit` | number | `0` | FPS limit sent to connected clients. `0` disables the limiter. |
 | `no_display` | boolean | `false` | Hide all HUD windows on the server. Recreate the buffer pool, publish transparent frames, then pause HUD rendering while metrics continue. |
 | `output` | string | `app` | `layer`: Wayland layer-shell; `app`: application Wayland subsurface; `inject`: graphics API injection. Plain X11 falls back to `inject`. Gamescope always uses `layer`. |
+| `desktop_blacklist` | boolean | `true` | Automatically skip built-in desktop apps, browsers, package managers, launchers, and KDE/GTK/QtPas desktop toolkit processes unless allowlisted. |
+| `blacklist` | list of strings | `[]` | Additional process names, `.exe` names, or full paths (wildcards `*` supported) to exclude. |
+| `allowlist` | list of strings | `[]` | Process names, `.exe` names, or full paths (wildcards `*` supported) that bypass `desktop_blacklist` and engine heuristics (`MANGOHUD_NEXT_ALLOW=1` or `MANGOHUD_NEXT_FORCE=1` can override per process). |
+| `allowlist_only` | boolean | `false` | Only attach MangoHud Next to processes matched by `allowlist` (or `MANGOHUD_NEXT_ALLOW=1`/`MANGOHUD_NEXT_FORCE=1`). |
 
 ## Runtime options
 

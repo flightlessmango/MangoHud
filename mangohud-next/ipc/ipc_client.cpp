@@ -10,6 +10,7 @@
 #include <sys/ioctl.h>
 #include <ranges>
 #include "file_utils.h"
+#include "process_filter.h"
 
 IPCClient::IPCClient(Backend api_) : api(api_){
     auto console = std::make_shared<spdlog::sinks::stderr_color_sink_mt>();
@@ -752,9 +753,15 @@ int IPCClient::on_frame(sd_bus_message* m, void* userdata, sd_bus_error*) {
 bool IPCClient::should_disable()
 {
     static const bool disabled = [] {
-        auto name = get_wine_exe_name(true);
-        if (name.empty())
-            name = get_basename(get_exe_path());
+        const auto identity = mangohud_filter::collect_self_identity();
+        const auto local_opts = mangohud_filter::load_yaml_filter_options(
+            mangohud_filter::default_yaml_config_path());
+        const auto decision = mangohud_filter::evaluate_process_filter(identity, local_opts, true);
+        if (decision.disabled) {
+            SPDLOG_DEBUG("process '{}' ({}) disabled locally: {}",
+                         identity.proc_name, identity.host_exe, decision.reason);
+            return true;
+        }
         sd_bus* bus = nullptr;
         sd_bus_message* reply = nullptr;
         int excluded = 0;
@@ -765,7 +772,7 @@ bool IPCClient::should_disable()
         if (result >= 0)
             result = sd_bus_call_method(bus, kBusName, kObjPath, kIface,
                                        "preflight", nullptr, &reply,
-                                       "s", name.c_str());
+                                       "s", identity.proc_name.c_str());
         if (result >= 0)
             result = sd_bus_message_read(reply, "bt", &excluded, &server_hash);
         sd_bus_message_unref(reply);
@@ -781,9 +788,11 @@ bool IPCClient::should_disable()
                          uint64_t(MANGOHUD_IPC_ABI_HASH), server_hash);
             return true;
         }
-        if (excluded)
-            SPDLOG_DEBUG("process '{}' is blacklisted in MangoHud Next", name);
-        return excluded != 0;
+        if (excluded && !decision.allowlisted) {
+            SPDLOG_DEBUG("process '{}' is blacklisted in MangoHud Next", identity.proc_name);
+            return true;
+        }
+        return false;
     }();
     return disabled || is_incompatible();
 }

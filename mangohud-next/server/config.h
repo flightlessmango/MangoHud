@@ -22,6 +22,7 @@
 #include <array>
 #include <atomic>
 #include <sys/stat.h>
+#include "process_filter.h"
 
 #ifdef Bool
 #undef Bool
@@ -92,9 +93,15 @@ public:
 
     bool is_blacklisted(std::string_view name) const
     {
-        const auto& names = get<std::vector<std::string>>("blacklist");
-        return std::find(default_blacklist.begin(), default_blacklist.end(), name) != default_blacklist.end()
-            || std::find(names.begin(), names.end(), name) != names.end();
+        mangohud_filter::ProcessIdentity id;
+        id.proc_name = std::string(name);
+        id.host_exe = std::string(name);
+        mangohud_filter::FilterOptions opts;
+        opts.blacklist = get<std::vector<std::string>>("blacklist");
+        opts.allowlist = get<std::vector<std::string>>("allowlist");
+        opts.allowlist_only = get<bool>("allowlist_only");
+        opts.desktop_blacklist = get<bool>("desktop_blacklist");
+        return mangohud_filter::evaluate_process_filter(id, opts).disabled;
     }
 
     void load_yaml(const YAML::Node& root)
@@ -177,7 +184,10 @@ private:
     };
 
     static inline const std::unordered_map<std::string_view, Spec> possible_ = {
+        {"allowlist", Spec{StringList, std::vector<std::string>{}}},
+        {"allowlist_only", Spec{Bool, false}},
         {"blacklist", Spec{StringList, std::vector<std::string>{}}},
+        {"desktop_blacklist", Spec{Bool, true}},
         {"font", Spec{String, std::string("default")}},
         {"font_size", Spec{Int, 24}},
         {"fps_limit", Spec{Double, 0.0}},
