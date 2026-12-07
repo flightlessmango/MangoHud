@@ -584,6 +584,28 @@ void OverlayVK::draw_hud_cache(const swapchain_data* sc, VkCommandBuffer cmd, in
     pc.dstExtent[1] = (float)sc->extent.height;
     pc.srcExtent[0] = (float)buf->width;
     pc.srcExtent[1] = (float)buf->height;
+    const float maxX = std::max(0.0f, pc.dstExtent[0] - pc.srcExtent[0]);
+    const float maxY = std::max(0.0f, pc.dstExtent[1] - pc.srcExtent[1]);
+    switch (layer->ipc->hud_position()) {
+    case HudPosition::TopLeft:
+        pc.offsetPx[0] = 0.0f; pc.offsetPx[1] = 0.0f; break;
+    case HudPosition::TopCenter:
+        pc.offsetPx[0] = maxX * 0.5f; pc.offsetPx[1] = 0.0f; break;
+    case HudPosition::TopRight:
+        pc.offsetPx[0] = maxX; pc.offsetPx[1] = 0.0f; break;
+    case HudPosition::MiddleLeft:
+        pc.offsetPx[0] = 0.0f; pc.offsetPx[1] = maxY * 0.5f; break;
+    case HudPosition::MiddleRight:
+        pc.offsetPx[0] = maxX; pc.offsetPx[1] = maxY * 0.5f; break;
+    case HudPosition::BottomLeft:
+        pc.offsetPx[0] = 0.0f; pc.offsetPx[1] = maxY; break;
+    case HudPosition::BottomCenter:
+        pc.offsetPx[0] = maxX * 0.5f; pc.offsetPx[1] = maxY; break;
+    case HudPosition::BottomRight:
+        pc.offsetPx[0] = maxX; pc.offsetPx[1] = maxY; break;
+    case HudPosition::Count:
+        break;
+    }
     pc.transfer_function = convert_colors_vk(sc->format, sc->colorspace);
 
     sc->d->CmdPushConstants(cmd, layer->ovl_res->pl, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc), &pc);

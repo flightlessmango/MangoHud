@@ -226,51 +226,193 @@ void Metrics::add_client_pid(pid_t pid) {
         gpu->add_pid(pid);
 }
 
-void Metrics::update() {
-    int prior_reset_token = 0;
-    StatisticsCsv hardware_csv;
-    std::chrono::steady_clock::time_point next_hardware_log{};
-    while (!stop.load()) {
-        const auto reset_token = cfg->get<int>("statistics_reset_token");
-        if (reset_token != prior_reset_token) {
-            hardware_sensors::reset_stats();
-            prior_reset_token = reset_token;
+namespace {
+
+struct HwCsvAccum {
+    std::string label;
+    std::string unit;
+    std::string status = "UNAVAILABLE";
+    uint64_t count = 0;
+    double sum = 0.0;
+    std::optional<double> min_val;
+    std::optional<double> max_val;
+
+    void observe(std::string_view st, std::optional<double> val) {
+        status = std::string(st);
+        if (val && std::isfinite(*val)) {
+            min_val = min_val ? std::min(*min_val, *val) : *val;
+            max_val = max_val ? std::max(*max_val, *val) : *val;
+            sum += *val;
+            ++count;
         }
+    }
+};
+
+void write_hw_summary_csv(const std::string& summary_path,
+                          double active_duration_s,
+                          const std::map<std::string, HwCsvAccum>& rows) {
+    if (summary_path.empty())
+        return;
+    FILE* out = std::fopen(summary_path.c_str(), "w");
+    if (!out)
+        return;
+    std::fputs("metric_id,label,unit,status,sample_count,active_duration_s,min,max,avg\n", out);
+    for (const auto& [id, acc] : rows) {
+        StatisticsCsv::field(out, id);
+        std::fputc(',', out);
+        StatisticsCsv::field(out, acc.label.empty() ? id : acc.label);
+        std::fputc(',', out);
+        StatisticsCsv::field(out, acc.unit);
+        std::fputc(',', out);
+        StatisticsCsv::field(out, acc.status);
+        std::fprintf(out, ",%llu,%.3f,",
+                     static_cast<unsigned long long>(acc.count),
+                     std::isfinite(active_duration_s) ? active_duration_s : 0.0);
+        if (acc.min_val && std::isfinite(*acc.min_val))
+            std::fputs(fmt::format("{}", *acc.min_val).c_str(), out);
+        std::fputc(',', out);
+        if (acc.max_val && std::isfinite(*acc.max_val))
+            std::fputs(fmt::format("{}", *acc.max_val).c_str(), out);
+        std::fputc(',', out);
+        if (acc.count > 0 && std::isfinite(acc.sum / acc.count))
+            std::fputs(fmt::format("{}", acc.sum / acc.count).c_str(), out);
+        std::fputc('\n', out);
+    }
+    std::fflush(out);
+    std::fclose(out);
+}
+
+void write_frame_summary_csv(const std::string& summary_path,
+                             pid_t pid,
+                             const std::string& app_name,
+                             const FrameBenchmark::Result& res) {
+    if (summary_path.empty())
+        return;
+    FILE* out = std::fopen(summary_path.c_str(), "w");
+    if (!out)
+        return;
+    std::fputs("pid,app_name,frames,duration_s,fps_avg,fps_min,fps_max,fps_1_low,fps_01_low,ft_avg_ms,ft_min_ms,ft_max_ms\n", out);
+    std::fprintf(out, "%d,", static_cast<int>(pid));
+    StatisticsCsv::field(out, app_name.empty() ? "client" : app_name);
+    const double dur_s = (res.total_ms > 0.0 && std::isfinite(res.total_ms)) ? (res.total_ms / 1000.0) : 0.0;
+    std::fprintf(out, ",%llu,%.3f,", static_cast<unsigned long long>(res.count), dur_s);
+    const bool valid_stats = res.count > 0 && res.total_ms > 0.0 && res.min_ms > 0.0 && res.max_ms > 0.0;
+    const double mean = valid_stats ? (res.total_ms / res.count) : 0.0;
+    if (valid_stats && std::isfinite(1000.0 / mean))
+        std::fputs(fmt::format("{:.3f}", 1000.0 / mean).c_str(), out);
+    std::fputc(',', out);
+    if (valid_stats && std::isfinite(1000.0 / res.max_ms))
+        std::fputs(fmt::format("{:.3f}", 1000.0 / res.max_ms).c_str(), out);
+    std::fputc(',', out);
+    if (valid_stats && std::isfinite(1000.0 / res.min_ms))
+        std::fputs(fmt::format("{:.3f}", 1000.0 / res.min_ms).c_str(), out);
+    std::fputc(',', out);
+    if (res.low_1 && std::isfinite(*res.low_1))
+        std::fputs(fmt::format("{:.3f}", *res.low_1).c_str(), out);
+    std::fputc(',', out);
+    if (res.low_01 && std::isfinite(*res.low_01))
+        std::fputs(fmt::format("{:.3f}", *res.low_01).c_str(), out);
+    std::fputc(',', out);
+    if (valid_stats && std::isfinite(mean))
+        std::fputs(fmt::format("{:.3f}", mean).c_str(), out);
+    std::fputc(',', out);
+    if (valid_stats && std::isfinite(res.min_ms))
+        std::fputs(fmt::format("{:.3f}", res.min_ms).c_str(), out);
+    std::fputc(',', out);
+    if (valid_stats && std::isfinite(res.max_ms))
+        std::fputs(fmt::format("{:.3f}", res.max_ms).c_str(), out);
+    std::fputc('\n', out);
+    std::fflush(out);
+    std::fclose(out);
+}
+
+std::optional<double> metric_to_double(const Metric& metric) {
+    if (!metric.val)
+        return std::nullopt;
+    if (const auto* f = std::get_if<float>(&*metric.val))
+        return std::isfinite(*f) ? std::optional<double>{*f} : std::nullopt;
+    if (const auto* i = std::get_if<int>(&*metric.val))
+        return static_cast<double>(*i);
+    if (const auto* u = std::get_if<uint64_t>(&*metric.val))
+        return static_cast<double>(*u);
+    return std::nullopt;
+}
+
+}  // namespace
+
+void Metrics::update() {
+    using Clock = std::chrono::steady_clock;
+    int prior_all_reset_token = 0;
+    int prior_sensor_reset_token = 0;
+    StatisticsCsv hardware_csv;
+    Clock::time_point next_hardware_log{};
+    Clock::time_point hw_started = Clock::now();
+    Clock::time_point hw_pause_started{};
+    Clock::duration hw_paused_total{};
+    bool hw_paused_prev = false;
+    Clock::duration hw_log_active_elapsed{};
+    Clock::time_point hw_log_prev_tick{};
+    std::map<std::string, HwCsvAccum> hw_csv_accum;
+
+    auto finalize_hw_csv = [&](double active_s) {
+        if (!hardware_csv.is_open())
+            return;
+        write_hw_summary_csv(hardware_csv.summary_path(), active_s, hw_csv_accum);
+        hardware_csv.close();
+        hw_log_active_elapsed = {};
+        hw_log_prev_tick = {};
+        hw_csv_accum.clear();
+    };
+
+    while (!stop.load()) {
+        const auto clock = Clock::now();
+        const int all_reset_token = cfg->get<int>("statistics_reset_token");
+        const int sensor_reset_token = cfg->get<int>("sensor_stats_reset_token");
+        const bool sensor_paused = cfg->get<bool>("sensor_stats_paused");
+        if (sensor_paused != hw_paused_prev) {
+            if (sensor_paused) {
+                hw_pause_started = clock;
+            } else if (hw_pause_started != Clock::time_point{}) {
+                hw_paused_total += (clock - hw_pause_started);
+                hw_pause_started = Clock::time_point{};
+            }
+            hw_paused_prev = sensor_paused;
+        }
+
+        auto current_hw_duration_s = [&]() -> double {
+            const auto ref = (hw_paused_prev && hw_pause_started != Clock::time_point{})
+                ? hw_pause_started
+                : clock;
+            const auto dur = (ref - hw_started) - hw_paused_total;
+            return std::max(0.0, std::chrono::duration<double>(dur).count());
+        };
+
+        if (all_reset_token != prior_all_reset_token ||
+            sensor_reset_token != prior_sensor_reset_token) {
+            finalize_hw_csv(std::chrono::duration<double>(hw_log_active_elapsed).count());
+            hardware_sensors::reset_stats();
+            hw_started = clock;
+            hw_paused_total = {};
+            hw_pause_started = sensor_paused ? clock : Clock::time_point{};
+            prior_all_reset_token = all_reset_token;
+            prior_sensor_reset_token = sensor_reset_token;
+        }
+
         const auto selected_sensors = cfg->get<std::vector<std::string>>("sensors");
         const bool include_unverified = cfg->get<bool>("include_unverified_sensors");
         const bool include_unverified_stats = cfg->get<bool>("include_unverified_in_stats");
-        hardware_sensors::set_paused(cfg->get<bool>("sensor_stats_paused"));
+        hardware_sensors::set_paused(sensor_paused);
         hardware_sensors::update(selected_sensors, cfg->get<bool>("sensor_diagnostics"),
                                  cfg->get<int>("sensor_avg_window_ms"),
                                  include_unverified, include_unverified_stats);
-        const auto clock = std::chrono::steady_clock::now();
-        if (auto* out = hardware_csv.configure(cfg->get<bool>("log_hardware_csv"),
-                cfg->get<std::string>("log_directory"), "hardware",
-                "unix_ms,sensor_id,status,value,unit\n"); out && clock >= next_hardware_log) {
-            next_hardware_log = clock + std::chrono::milliseconds(
-                std::max(500, cfg->get<int>("log_hardware_interval_ms")));
-            const auto time = std::chrono::duration_cast<std::chrono::milliseconds>(
-                std::chrono::system_clock::now().time_since_epoch()).count();
-            for (const auto& selection : selected_sensors) {
-                const auto id = hardware_sensors::parse_selection(selection).id;
-                const auto entry = hardware_sensors::get(id);
-                const auto status = entry ? entry->second.status : hardware_sensors::SampleStatus::missing;
-                std::fputs(fmt::format("{},", time).c_str(), out);
-                StatisticsCsv::field(out, id);
-                std::fprintf(out, ",%s,", hardware_sensors::status_code(status));
-                const bool value_printable = entry &&
-                    (status == hardware_sensors::SampleStatus::valid ||
-                     (include_unverified && status == hardware_sensors::SampleStatus::unverified)) &&
-                    std::isfinite(entry->second.value);
-                if (value_printable)
-                    std::fputs(fmt::format("{}", entry->second.value).c_str(), out);
-                std::fputc(',', out);
-                if (entry)
-                    StatisticsCsv::field(out, entry->first.unit);
-                std::fputc('\n', out);
-            }
-            std::fflush(out);
+
+        const bool log_hw = cfg->get<bool>("log_hardware_csv");
+        const int log_duration_s = cfg->get<int>("log_duration_s");
+        const auto log_dir = cfg->get<std::string>("log_directory");
+        if (!log_hw && hardware_csv.is_open()) {
+            finalize_hw_csv(std::chrono::duration<double>(hw_log_active_elapsed).count());
         }
+
         MetricTable new_metrics;
         std::unordered_map<pid_t, MetricTable> new_gpu_metrics;
         const auto clients = snapshot(ipc.clients, ipc.clients_mtx);
@@ -285,6 +427,8 @@ void Metrics::update() {
         for (const auto& [i, gpu] : enumerate(gpus.available())) {
             const std::string gpu_index = "GPU" + std::to_string(i);
             new_metrics[gpu_index]["NAME"] = {gpu->name};
+            if (log_hw && selected_sensors.empty())
+                gpu->request_polling();
             gpu->stop_polling_if_idle(now, std::chrono::seconds(3));
             if (!gpu->polling_active())
                 continue;
@@ -378,44 +522,212 @@ void Metrics::update() {
         new_metrics["RAM"]["TEMP"] = (ram_snap.temp_c && std::isfinite(*ram_snap.temp_c))
             ? Metric{*ram_snap.temp_c, "°C"} : Metric{std::nullopt, "°C"};
 
+        const auto catalog_state = hardware_sensors::stats_state();
+        const double active_dur_s = selected_sensors.empty()
+            ? current_hw_duration_s()
+            : catalog_state.active_duration_s;
+        new_metrics["HW_STATS"]["PAUSED"] = {std::string(sensor_paused ? "true" : "false")};
+        new_metrics["HW_STATS"]["DURATION"] = {static_cast<float>(active_dur_s), "s"};
+
+        const bool was_open = hardware_csv.is_open();
+        FILE* out = hardware_csv.configure(
+            log_hw, log_dir, "hardware",
+            "timestamp_utc,unix_ms,elapsed_ms,paused,sensor_id,status,value,unit\n");
+        if (out && !was_open) {
+            hw_log_active_elapsed = {};
+            hw_log_prev_tick = clock;
+            next_hardware_log = clock;
+            hw_csv_accum.clear();
+        }
+        if (out) {
+            if (!sensor_paused && hw_log_prev_tick != Clock::time_point{})
+                hw_log_active_elapsed += (clock - hw_log_prev_tick);
+            hw_log_prev_tick = clock;
+
+            if (!sensor_paused && clock >= next_hardware_log) {
+                next_hardware_log = clock + std::chrono::milliseconds(
+                    std::max(100, cfg->get<int>("log_hardware_interval_ms")));
+                const auto sys_now = std::chrono::system_clock::now();
+                const auto unix_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    sys_now.time_since_epoch()).count();
+                const std::string utc_ts = StatisticsCsv::utc_iso_timestamp(sys_now);
+                const double elapsed_ms = std::chrono::duration<double, std::milli>(
+                    hw_log_active_elapsed).count();
+
+                auto emit_hw_row = [&](std::string_view sensor_id,
+                                       std::string_view label,
+                                       std::string_view status_str,
+                                       std::optional<double> val,
+                                       std::string_view unit_str,
+                                       bool allow_stats) {
+                    StatisticsCsv::field(out, utc_ts);
+                    std::fprintf(out, ",%lld,%.3f,false,",
+                                 static_cast<long long>(unix_ms), elapsed_ms);
+                    StatisticsCsv::field(out, sensor_id);
+                    std::fprintf(out, ",%.*s,", static_cast<int>(status_str.size()), status_str.data());
+                    if (val && std::isfinite(*val))
+                        std::fputs(fmt::format("{}", *val).c_str(), out);
+                    std::fputc(',', out);
+                    StatisticsCsv::field(out, unit_str);
+                    std::fputc('\n', out);
+                    hardware_csv.increment_rows();
+
+                    auto& acc = hw_csv_accum[std::string(sensor_id)];
+                    acc.label = std::string(label);
+                    acc.unit = std::string(unit_str);
+                    acc.observe(status_str, allow_stats ? val : std::nullopt);
+                };
+
+                if (!selected_sensors.empty()) {
+                    for (const auto& selection : selected_sensors) {
+                        const auto id = hardware_sensors::parse_selection(selection).id;
+                        const auto entry = hardware_sensors::get(id);
+                        const auto status = entry ? entry->second.status : hardware_sensors::SampleStatus::missing;
+                        const bool value_printable = entry &&
+                            (status == hardware_sensors::SampleStatus::valid ||
+                             (include_unverified && status == hardware_sensors::SampleStatus::unverified)) &&
+                            std::isfinite(entry->second.value);
+                        const bool stats_ok = entry &&
+                            (status == hardware_sensors::SampleStatus::valid ||
+                             (include_unverified_stats && include_unverified &&
+                              status == hardware_sensors::SampleStatus::unverified));
+                        emit_hw_row(
+                            id,
+                            entry ? entry->first.label : std::string(id),
+                            hardware_sensors::status_code(status),
+                            value_printable ? std::optional<double>{entry->second.value} : std::nullopt,
+                            entry ? entry->first.unit : std::string{},
+                            stats_ok);
+                    }
+                } else {
+                    static constexpr std::array<std::pair<const char*, const char*>, 15> core_keys = {{
+                        {"CPU", "LOAD"}, {"CPU", "FREQ"}, {"CPU", "TEMP"},
+                        {"CPU", "POWER"}, {"CPU", "UNCORE_POWER"},
+                        {"RAM", "USED"}, {"RAM", "TOTAL"}, {"RAM", "SWAP_USED"}, {"RAM", "TEMP"},
+                        {"GPU0", "LOAD"}, {"GPU0", "TEMP"}, {"GPU0", "JUNCTION_TEMP"},
+                        {"GPU0", "VRAM_TEMP"}, {"GPU0", "CORE_CLOCK"}, {"GPU0", "POWER"},
+                    }};
+                    for (const auto& [grp, key] : core_keys) {
+                        auto git = new_metrics.find(grp);
+                        if (git == new_metrics.end())
+                            continue;
+                        auto mit = git->second.find(key);
+                        if (mit == git->second.end())
+                            continue;
+                        const std::string full_id = std::string(grp) + "." + key;
+                        const auto val = metric_to_double(mit->second);
+                        emit_hw_row(full_id, full_id, val ? "VALID" : "UNAVAILABLE",
+                                    val, mit->second.unit, val.has_value());
+                    }
+                }
+                std::fflush(out);
+            }
+
+            if (log_duration_s > 0 &&
+                std::chrono::duration<double>(hw_log_active_elapsed).count() >= static_cast<double>(log_duration_s)) {
+                finalize_hw_csv(std::chrono::duration<double>(hw_log_active_elapsed).count());
+                cfg->set_option("log_hardware_csv", "false");
+            }
+        }
+
+        HardwareStatsSnap hw_snap;
+        hw_snap.paused = sensor_paused;
+        hw_snap.duration_s = active_dur_s;
+        hw_snap.total_samples = catalog_state.total_samples;
+        hw_snap.active_sensors = catalog_state.active_sensors;
+        hw_snap.csv_active = hardware_csv.is_open();
+        hw_snap.csv_path = hardware_csv.path();
+        hw_snap.csv_rows = hardware_csv.rows();
+
         {
             std::lock_guard lock(m);
             new_metrics.swap(metrics);
             new_gpu_metrics.swap(client_gpu_metrics);
+            hw_stats_snap = std::move(hw_snap);
         }
 
         std::this_thread::sleep_for(std::chrono::milliseconds(500));
     }
+
+    finalize_hw_csv(std::chrono::duration<double>(hw_log_active_elapsed).count());
 }
 
 void Metrics::update_client() {
     struct ClientBenchmark {
+        pid_t pid = 0;
+        std::string app_name;
         FrameBenchmark data;
         StatisticsCsv csv;
         bool needs_baseline = true;
+        double csv_start_total_ms = 0.0;
     };
     std::map<std::weak_ptr<Client>, ClientBenchmark, std::owner_less<>> benchmarks;
-    int prior_reset_token = 0;
+    int prior_all_reset_token = 0;
+    int prior_bench_reset_token = 0;
+
+    auto close_bench_csv = [](ClientBenchmark& bench) {
+        if (!bench.csv.is_open())
+            return;
+        const auto& snap = bench.data.snapshot();
+        write_frame_summary_csv(bench.csv.summary_path(), bench.pid, bench.app_name, snap);
+        bench.csv.close();
+        bench.csv_start_total_ms = 0.0;
+    };
+
     while (!stop.load()) {
         const bool benchmark_enabled = cfg->get<bool>("benchmark");
         const bool benchmark_paused = cfg->get<bool>("benchmark_paused");
         const bool log_frames = cfg->get<bool>("log_frame_csv");
+        const int log_duration_s = cfg->get<int>("log_duration_s");
+        const bool track_frames = benchmark_enabled || log_frames;
         const auto log_directory = log_frames ? cfg->get<std::string>("log_directory") : std::string{};
-        const auto reset_token = cfg->get<int>("statistics_reset_token");
-        if (reset_token != prior_reset_token || !benchmark_enabled) {
-            benchmarks.clear();
-            prior_reset_token = reset_token;
+        const int all_reset_token = cfg->get<int>("statistics_reset_token");
+        const int bench_reset_token = cfg->get<int>("benchmark_reset_token");
+
+        if (all_reset_token != prior_all_reset_token ||
+            bench_reset_token != prior_bench_reset_token ||
+            !track_frames) {
+            for (auto& [_, bench] : benchmarks) {
+                close_bench_csv(bench);
+                bench.data.reset();
+                bench.needs_baseline = true;
+            }
+            if (!track_frames)
+                benchmarks.clear();
+            prior_all_reset_token = all_reset_token;
+            prior_bench_reset_token = bench_reset_token;
         }
-        std::erase_if(benchmarks, [](const auto& entry) { return entry.first.expired(); });
+        for (auto it = benchmarks.begin(); it != benchmarks.end();) {
+            if (it->first.expired()) {
+                close_bench_csv(it->second);
+                it = benchmarks.erase(it);
+            } else {
+                ++it;
+            }
+        }
+
         MetricTable new_metrics;
+        std::vector<ClientStatsSnap> new_client_snaps;
         std::vector<std::shared_ptr<Client>> clients;
         {
             std::lock_guard clients_lock(ipc.clients_mtx);
             clients = ipc.clients;
         }
 
+        bool auto_stop_frames = false;
         for (const auto& client : clients) {
             auto& metrics = new_metrics[std::to_string(client->pid)];
+            std::string app_name;
+            if (const auto exe = process_info.get("CLIENT_EXE", client->pid);
+                exe.handled && exe.value && !exe.value->empty()) {
+                app_name = *exe.value;
+            }
+
+            ClientStatsSnap snap;
+            snap.pid = client->pid;
+            snap.app_name = app_name;
+            snap.paused = benchmark_paused;
+
             std::unique_lock lock(client->m);
 
             auto& frame_stats = client->stats_for(SampleType::Frame);
@@ -423,10 +735,11 @@ void Metrics::update_client() {
             auto& app_stats = client->stats_for(SampleType::App);
             auto& hud_stats = client->stats_for(SampleType::Hud);
 
+            snap.focused = client->focused();
             metrics["ENGINE_NAME"] = {engine_name(client->pEngineName)};
             metrics["VULKAN_DRIVER"] = {client->vulkanDriver};
             metrics["HDR"] = {client->hdr.status()};
-            metrics["FOCUSED"] = {client->focused() ? "true" : "false"};
+            metrics["FOCUSED"] = {snap.focused ? "true" : "false"};
             metrics["FOCUSED_SEATS"] = {join_strings(client->focused_seats, ",")};
             if (client->resolutionWidth && client->resolutionHeight)
                 metrics["RESOLUTION"] = {std::to_string(client->resolutionWidth) + "x" + std::to_string(client->resolutionHeight)};
@@ -458,8 +771,12 @@ void Metrics::update_client() {
             metrics["APP_FRAMETIMES"] = {app_stats.frametimes_copy()};
             metrics["HUD_FRAMETIMES"] = {hud_stats.frametimes_copy()};
             metrics["FRAME_COUNT"] = {frame_stats.frame_count()};
-            if (benchmark_enabled) {
+
+            if (track_frames) {
                 auto& bench = benchmarks[std::weak_ptr<Client>(client)];
+                bench.pid = client->pid;
+                if (!app_name.empty())
+                    bench.app_name = app_name;
                 std::vector<std::pair<Sample, double>> log_rows;
                 {
                     std::lock_guard frame_lock(frame_stats.m);
@@ -474,46 +791,117 @@ void Metrics::update_client() {
                             if (bench.data.already_seen(frame.seq, frame.t_ns))
                                 continue;
                             const auto ms = bench.data.observe(frame.seq, frame.t_ns);
-                            if (log_frames && ms)
+                            if (log_frames && ms && *ms > 0.0 && std::isfinite(*ms))
                                 log_rows.emplace_back(frame, *ms);
                         }
                     }
                 }
                 const auto& summary = bench.data.snapshot();
-                metrics["BENCHMARK_PAUSED"] = {std::string(benchmark_paused ? "true" : "false")};
-                metrics["BENCHMARK_FRAMES"] = {summary.count};
-                metrics["BENCHMARK_DURATION"] = {static_cast<float>(summary.total_ms / 1000), "s"};
-                if (summary.count > 0) {
-                    const auto mean = summary.total_ms / summary.count;
-                    metrics["BENCHMARK_FPS_AVG"] = {static_cast<float>(1000 / mean), "FPS"};
-                    metrics["BENCHMARK_FPS_MIN"] = {static_cast<float>(1000 / summary.max_ms), "FPS"};
-                    metrics["BENCHMARK_FPS_MAX"] = {static_cast<float>(1000 / summary.min_ms), "FPS"};
-                    metrics["BENCHMARK_FT_AVG"] = {static_cast<float>(mean), "ms"};
-                    metrics["BENCHMARK_FT_MIN"] = {static_cast<float>(summary.min_ms), "ms"};
-                    metrics["BENCHMARK_FT_MAX"] = {static_cast<float>(summary.max_ms), "ms"};
-                    if (summary.low_1)
-                        metrics["BENCHMARK_FPS_LOW_1"] = {static_cast<float>(*summary.low_1), "FPS"};
-                    if (summary.low_01)
-                        metrics["BENCHMARK_FPS_LOW_01"] = {static_cast<float>(*summary.low_01), "FPS"};
+                const bool valid_summary = summary.count > 0 && summary.total_ms > 0.0 &&
+                                           summary.min_ms > 0.0 && summary.max_ms > 0.0;
+                snap.frames = summary.count;
+                snap.duration_s = (summary.total_ms > 0.0 && std::isfinite(summary.total_ms))
+                    ? (summary.total_ms / 1000.0) : 0.0;
+                if (valid_summary) {
+                    const double mean = summary.total_ms / summary.count;
+                    if (std::isfinite(1000.0 / mean))
+                        snap.fps_avg = 1000.0 / mean;
+                    if (std::isfinite(1000.0 / summary.max_ms))
+                        snap.fps_min = 1000.0 / summary.max_ms;
+                    if (std::isfinite(1000.0 / summary.min_ms))
+                        snap.fps_max = 1000.0 / summary.min_ms;
+                    if (summary.low_1 && std::isfinite(*summary.low_1))
+                        snap.fps_1_low = *summary.low_1;
+                    if (summary.low_01 && std::isfinite(*summary.low_01))
+                        snap.fps_01_low = *summary.low_01;
+                }
+
+                if (benchmark_enabled) {
+                    metrics["BENCHMARK_PAUSED"] = {std::string(benchmark_paused ? "true" : "false")};
+                    metrics["BENCHMARK_FRAMES"] = {summary.count};
+                    metrics["BENCHMARK_DURATION"] = {static_cast<float>(snap.duration_s), "s"};
+                    if (valid_summary) {
+                        const double mean = summary.total_ms / summary.count;
+                        if (snap.fps_avg)
+                            metrics["BENCHMARK_FPS_AVG"] = {static_cast<float>(*snap.fps_avg), "FPS"};
+                        if (snap.fps_min)
+                            metrics["BENCHMARK_FPS_MIN"] = {static_cast<float>(*snap.fps_min), "FPS"};
+                        if (snap.fps_max)
+                            metrics["BENCHMARK_FPS_MAX"] = {static_cast<float>(*snap.fps_max), "FPS"};
+                        if (std::isfinite(mean))
+                            metrics["BENCHMARK_FT_AVG"] = {static_cast<float>(mean), "ms"};
+                        if (std::isfinite(summary.min_ms))
+                            metrics["BENCHMARK_FT_MIN"] = {static_cast<float>(summary.min_ms), "ms"};
+                        if (std::isfinite(summary.max_ms))
+                            metrics["BENCHMARK_FT_MAX"] = {static_cast<float>(summary.max_ms), "ms"};
+                        if (snap.fps_1_low)
+                            metrics["BENCHMARK_FPS_LOW_1"] = {static_cast<float>(*snap.fps_1_low), "FPS"};
+                        if (snap.fps_01_low)
+                            metrics["BENCHMARK_FPS_LOW_01"] = {static_cast<float>(*snap.fps_01_low), "FPS"};
+                    }
                 }
                 const auto pid = client->pid;
                 lock.unlock();
-                if (auto* out = bench.csv.configure(log_frames, log_directory,
-                        "frames-" + std::to_string(pid), "monotonic_ns,sequence,frametime_ms,fps\n")) {
-                    for (const auto& [frame, ms] : log_rows)
-                        std::fputs(fmt::format("{},{},{},{}\n", frame.t_ns, frame.seq,
-                                              ms, 1000 / ms).c_str(), out);
+
+                if (!log_frames && bench.csv.is_open())
+                    close_bench_csv(bench);
+
+                const std::string prefix = "frames-" +
+                    StatisticsCsv::sanitize_prefix_part(bench.app_name) + "-pid" + std::to_string(pid);
+                const bool was_open = bench.csv.is_open();
+                if (auto* out = bench.csv.configure(log_frames, log_directory, prefix,
+                        "timestamp_utc,monotonic_ns,elapsed_ms,sequence,frametime_ms,fps\n")) {
+                    if (!was_open)
+                        bench.csv_start_total_ms = summary.total_ms;
+                    if (!benchmark_paused && !log_rows.empty()) {
+                        const std::string utc_ts = StatisticsCsv::utc_iso_timestamp();
+                        const double logged_span = std::max(0.0, summary.total_ms - bench.csv_start_total_ms);
+                        double row_elapsed = logged_span;
+                        double batch_ms = 0.0;
+                        for (const auto& [frame, ms] : log_rows)
+                            batch_ms += ms;
+                        double cursor_ms = std::max(0.0, row_elapsed - batch_ms);
+                        for (const auto& [frame, ms] : log_rows) {
+                            cursor_ms += ms;
+                            const double fps = 1000.0 / ms;
+                            if (!std::isfinite(fps))
+                                continue;
+                            StatisticsCsv::field(out, utc_ts);
+                            std::fputs(fmt::format(",{},{:.3f},{},{:.4f},{:.2f}\n",
+                                                   frame.t_ns, cursor_ms, frame.seq, ms, fps).c_str(), out);
+                            bench.csv.increment_rows();
+                        }
+                        std::fflush(out);
+                    }
+                    if (log_duration_s > 0 &&
+                        (summary.total_ms - bench.csv_start_total_ms) >= static_cast<double>(log_duration_s) * 1000.0) {
+                        close_bench_csv(bench);
+                        auto_stop_frames = true;
+                    }
                 }
+                snap.frame_csv_active = bench.csv.is_open();
+                snap.frame_csv_path = bench.csv.path();
+                snap.csv_rows = bench.csv.rows();
+            } else {
+                lock.unlock();
             }
+            new_client_snaps.push_back(std::move(snap));
         }
+
+        if (auto_stop_frames)
+            cfg->set_option("log_frame_csv", "false");
 
         {
             std::lock_guard lock(m);
             new_metrics.swap(client_metrics);
+            client_stats_snaps.swap(new_client_snaps);
         }
         populate_tables(clients);
         std::this_thread::sleep_for(std::chrono::milliseconds(7));
     }
+
+    for (auto& [_, bench] : benchmarks)
+        close_bench_csv(bench);
 }
 
 std::string Metrics::system_json_snapshot() {
@@ -654,6 +1042,113 @@ std::string Metrics::clients_json_snapshot() {
     return out;
 }
 
+void Metrics::sync_pause_state() {
+    if (!cfg)
+        return;
+    const bool sensor_paused = cfg->get<bool>("sensor_stats_paused");
+    hardware_sensors::set_paused(sensor_paused);
+    const auto hw_state = hardware_sensors::stats_state();
+    std::lock_guard lock(m);
+    hw_stats_snap.paused = hw_state.paused;
+    hw_stats_snap.duration_s = hw_state.active_duration_s;
+    hw_stats_snap.total_samples = hw_state.total_samples;
+    hw_stats_snap.active_sensors = hw_state.active_sensors;
+}
+
+std::string Metrics::stats_state_json_snapshot() {
+    const bool bench_enabled = cfg ? cfg->get<bool>("benchmark") : false;
+    const bool bench_paused = cfg ? cfg->get<bool>("benchmark_paused") : false;
+    const bool sensor_paused_cfg = cfg ? cfg->get<bool>("sensor_stats_paused") : false;
+    const bool log_hw = cfg ? cfg->get<bool>("log_hardware_csv") : false;
+    const bool log_frames = cfg ? cfg->get<bool>("log_frame_csv") : false;
+    const std::string pos_str = cfg ? cfg->get<std::string>("hud_position") : std::string{};
+
+    hardware_sensors::set_paused(sensor_paused_cfg);
+    const auto hw_live = hardware_sensors::stats_state();
+
+    HardwareStatsSnap hw_snap;
+    std::vector<ClientStatsSnap> client_snaps;
+    {
+        std::lock_guard lock(m);
+        hw_stats_snap.paused = hw_live.paused;
+        hw_stats_snap.duration_s = hw_live.active_duration_s;
+        hw_stats_snap.total_samples = hw_live.total_samples;
+        hw_stats_snap.active_sensors = hw_live.active_sensors;
+        hw_snap = hw_stats_snap;
+        client_snaps = client_stats_snaps;
+    }
+
+    auto append_opt_double = [](std::string& s, const std::optional<double>& val) {
+        if (val && std::isfinite(*val))
+            append_json_value(s, *val);
+        else
+            s += "null";
+    };
+
+    std::string out;
+    out += "{\"hud_position\":";
+    append_json_string(out, pos_str.empty() ? "auto" : pos_str);
+    out += ",\"hardware\":{\"paused\":";
+    append_json_value(out, hw_snap.paused);
+    out += ",\"duration_s\":";
+    append_json_value(out, std::isfinite(hw_snap.duration_s) ? hw_snap.duration_s : 0.0);
+    out += ",\"total_samples\":";
+    append_json_value(out, hw_snap.total_samples);
+    out += ",\"active_sensors\":";
+    append_json_value(out, static_cast<uint64_t>(hw_snap.active_sensors));
+    out += ",\"csv_enabled\":";
+    append_json_value(out, log_hw);
+    out += ",\"csv_active\":";
+    append_json_value(out, hw_snap.csv_active);
+    out += ",\"csv_path\":";
+    append_json_string(out, hw_snap.csv_path);
+    out += ",\"csv_rows\":";
+    append_json_value(out, hw_snap.csv_rows);
+    out += "},\"benchmark\":{\"enabled\":";
+    append_json_value(out, bench_enabled);
+    out += ",\"paused\":";
+    append_json_value(out, bench_paused);
+    out += ",\"frame_csv_enabled\":";
+    append_json_value(out, log_frames);
+    out += ",\"clients\":[";
+    for (size_t i = 0; i < client_snaps.size(); ++i) {
+        if (i > 0)
+            out.push_back(',');
+        const auto& c = client_snaps[i];
+        out += "{\"pid\":";
+        append_json_value(out, static_cast<int64_t>(c.pid));
+        out += ",\"app_name\":";
+        append_json_string(out, c.app_name);
+        out += ",\"focused\":";
+        append_json_value(out, c.focused);
+        out += ",\"paused\":";
+        append_json_value(out, c.paused);
+        out += ",\"frames\":";
+        append_json_value(out, c.frames);
+        out += ",\"duration_s\":";
+        append_json_value(out, std::isfinite(c.duration_s) ? c.duration_s : 0.0);
+        out += ",\"fps_avg\":";
+        append_opt_double(out, c.fps_avg);
+        out += ",\"fps_min\":";
+        append_opt_double(out, c.fps_min);
+        out += ",\"fps_max\":";
+        append_opt_double(out, c.fps_max);
+        out += ",\"fps_1_low\":";
+        append_opt_double(out, c.fps_1_low);
+        out += ",\"fps_01_low\":";
+        append_opt_double(out, c.fps_01_low);
+        out += ",\"frame_csv_active\":";
+        append_json_value(out, c.frame_csv_active);
+        out += ",\"frame_csv_path\":";
+        append_json_string(out, c.frame_csv_path);
+        out += ",\"csv_rows\":";
+        append_json_value(out, c.csv_rows);
+        out.push_back('}');
+    }
+    out += "]}}";
+    return out;
+}
+
 Metric Metrics::get(const char* a, const char* b, const pid_t pid = 0)
 {
     Metric null_out;
@@ -769,6 +1264,7 @@ void Metrics::populate_tables(const std::vector<std::shared_ptr<Client>>& client
         local = *cfg->hud;
     }
     const auto aliases = cfg->get_aliases();
+    const auto pos_preset = cfg->configured_hud_position();
 
     for (const auto& client : clients) {
         Renderer* renderer = nullptr;
@@ -782,6 +1278,8 @@ void Metrics::populate_tables(const std::vector<std::shared_ptr<Client>>& client
 
         HudConfig out;
         out.font = cfg->get<std::string>("font");
+        out.use_position_preset = pos_preset.has_value();
+        out.position_preset = pos_preset.value_or(HudPosition::TopLeft);
         out.windows.clear();
         out.windows.reserve(local.windows.size());
 

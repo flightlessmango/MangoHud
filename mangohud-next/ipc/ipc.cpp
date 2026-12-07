@@ -247,11 +247,127 @@ int IPCServer::on_hide_hud(sd_bus_message *m, void *userdata, sd_bus_error *) {
 int IPCServer::on_toggle_hud(sd_bus_message *m, void *userdata, sd_bus_error *) {
     auto *self = static_cast<IPCServer *>(userdata);
     self->record_server_request();
-    auto& hidden = self->server->config->hide_hud;
-    bool previous = hidden.load();
-    while (!hidden.compare_exchange_weak(previous, !previous)) {}
-    self->server->update_visibility();
-    return sd_bus_reply_method_return(m, "b", static_cast<int>(!previous));
+    const bool now_hidden = self->server->execute_action("toggle_hud") == "true";
+    return sd_bus_reply_method_return(m, "b", static_cast<int>(now_hidden));
+}
+
+int IPCServer::on_reset_stats(sd_bus_message *m, void *userdata, sd_bus_error *) {
+    auto *self = static_cast<IPCServer *>(userdata);
+    self->record_server_request();
+    self->server->execute_action("reset_stats");
+    return sd_bus_reply_method_return(m, "");
+}
+
+int IPCServer::on_reset_sensor_metrics(sd_bus_message *m, void *userdata, sd_bus_error *) {
+    auto *self = static_cast<IPCServer *>(userdata);
+    self->record_server_request();
+    self->server->execute_action("reset_sensor_metrics");
+    return sd_bus_reply_method_return(m, "");
+}
+
+int IPCServer::on_reset_fps_metrics(sd_bus_message *m, void *userdata, sd_bus_error *) {
+    auto *self = static_cast<IPCServer *>(userdata);
+    self->record_server_request();
+    self->server->execute_action("reset_fps_metrics");
+    return sd_bus_reply_method_return(m, "");
+}
+
+int IPCServer::on_pause_stats(sd_bus_message *m, void *userdata, sd_bus_error *) {
+    auto *self = static_cast<IPCServer *>(userdata);
+    self->record_server_request();
+    int paused = 1;
+    int r = sd_bus_message_read(m, "b", &paused);
+    if (r <= 0)
+        return r < 0 ? r : -EINVAL;
+    const std::string val = paused ? "true" : "false";
+    self->server->config->set_option("sensor_stats_paused", val);
+    self->server->config->set_option("benchmark_paused", val);
+    self->server->metrics->sync_pause_state();
+    return sd_bus_reply_method_return(m, "");
+}
+
+int IPCServer::on_resume_stats(sd_bus_message *m, void *userdata, sd_bus_error *) {
+    auto *self = static_cast<IPCServer *>(userdata);
+    self->record_server_request();
+    self->server->config->set_option("sensor_stats_paused", "false");
+    self->server->config->set_option("benchmark_paused", "false");
+    self->server->metrics->sync_pause_state();
+    return sd_bus_reply_method_return(m, "");
+}
+
+int IPCServer::on_toggle_pause_stats(sd_bus_message *m, void *userdata, sd_bus_error *) {
+    auto *self = static_cast<IPCServer *>(userdata);
+    self->record_server_request();
+    const bool paused = self->server->execute_action("pause_stats") == "true";
+    return sd_bus_reply_method_return(m, "b", static_cast<int>(paused));
+}
+
+int IPCServer::on_pause_sensor_stats(sd_bus_message *m, void *userdata, sd_bus_error *) {
+    auto *self = static_cast<IPCServer *>(userdata);
+    self->record_server_request();
+    int paused = 1;
+    int r = sd_bus_message_read(m, "b", &paused);
+    if (r <= 0)
+        return r < 0 ? r : -EINVAL;
+    self->server->config->set_option("sensor_stats_paused", paused ? "true" : "false");
+    self->server->metrics->sync_pause_state();
+    return sd_bus_reply_method_return(m, "");
+}
+
+int IPCServer::on_pause_benchmark(sd_bus_message *m, void *userdata, sd_bus_error *) {
+    auto *self = static_cast<IPCServer *>(userdata);
+    self->record_server_request();
+    int paused = 1;
+    int r = sd_bus_message_read(m, "b", &paused);
+    if (r <= 0)
+        return r < 0 ? r : -EINVAL;
+    self->server->config->set_option("benchmark_paused", paused ? "true" : "false");
+    self->server->metrics->sync_pause_state();
+    return sd_bus_reply_method_return(m, "");
+}
+
+int IPCServer::on_get_stats_state(sd_bus_message *m, void *userdata, sd_bus_error *) {
+    auto *self = static_cast<IPCServer *>(userdata);
+    self->record_server_request();
+    auto json = self->server->metrics->stats_state_json_snapshot();
+    return sd_bus_reply_method_return(m, "s", json.c_str());
+}
+
+int IPCServer::on_reload_cfg(sd_bus_message *m, void *userdata, sd_bus_error *) {
+    auto *self = static_cast<IPCServer *>(userdata);
+    self->record_server_request();
+    const bool reloaded = self->server->execute_action("reload_cfg") == "true";
+    return sd_bus_reply_method_return(m, "b", static_cast<int>(reloaded));
+}
+
+int IPCServer::on_toggle_hud_position(sd_bus_message *m, void *userdata, sd_bus_error *) {
+    auto *self = static_cast<IPCServer *>(userdata);
+    self->record_server_request();
+    const std::string pos = self->server->execute_action("toggle_hud_position");
+    return sd_bus_reply_method_return(m, "s", pos.c_str());
+}
+
+int IPCServer::on_start_logging(sd_bus_message *m, void *userdata, sd_bus_error *) {
+    auto *self = static_cast<IPCServer *>(userdata);
+    self->record_server_request();
+    self->server->config->set_option("log_hardware_csv", "true");
+    self->server->config->set_option("log_frame_csv", "true");
+    return sd_bus_reply_method_return(m, "b", 1);
+}
+
+int IPCServer::on_stop_logging(sd_bus_message *m, void *userdata, sd_bus_error *) {
+    auto *self = static_cast<IPCServer *>(userdata);
+    self->record_server_request();
+    self->server->config->set_option("log_hardware_csv", "false");
+    self->server->config->set_option("log_frame_csv", "false");
+    return sd_bus_reply_method_return(m, "b", 0);
+}
+
+int IPCServer::on_toggle_logging(sd_bus_message *m, void *userdata, sd_bus_error *) {
+    auto *self = static_cast<IPCServer *>(userdata);
+    self->record_server_request();
+    const bool active = self->server->execute_action("toggle_logging") == "true";
+    return sd_bus_reply_method_return(m, "b", static_cast<int>(active));
 }
 
 void IPCServer::dbus_thread() {
@@ -264,6 +380,20 @@ void IPCServer::dbus_thread() {
         SD_BUS_METHOD("set_option", "ss", "", IPCServer::on_set_option, SD_BUS_VTABLE_UNPRIVILEGED),
         SD_BUS_METHOD("hide_hud", "b", "", IPCServer::on_hide_hud, SD_BUS_VTABLE_UNPRIVILEGED),
         SD_BUS_METHOD("toggle_hud", "", "b", IPCServer::on_toggle_hud, SD_BUS_VTABLE_UNPRIVILEGED),
+        SD_BUS_METHOD("reset_stats", "", "", IPCServer::on_reset_stats, SD_BUS_VTABLE_UNPRIVILEGED),
+        SD_BUS_METHOD("reset_sensor_metrics", "", "", IPCServer::on_reset_sensor_metrics, SD_BUS_VTABLE_UNPRIVILEGED),
+        SD_BUS_METHOD("reset_fps_metrics", "", "", IPCServer::on_reset_fps_metrics, SD_BUS_VTABLE_UNPRIVILEGED),
+        SD_BUS_METHOD("pause_stats", "b", "", IPCServer::on_pause_stats, SD_BUS_VTABLE_UNPRIVILEGED),
+        SD_BUS_METHOD("resume_stats", "", "", IPCServer::on_resume_stats, SD_BUS_VTABLE_UNPRIVILEGED),
+        SD_BUS_METHOD("toggle_pause_stats", "", "b", IPCServer::on_toggle_pause_stats, SD_BUS_VTABLE_UNPRIVILEGED),
+        SD_BUS_METHOD("pause_sensor_stats", "b", "", IPCServer::on_pause_sensor_stats, SD_BUS_VTABLE_UNPRIVILEGED),
+        SD_BUS_METHOD("pause_benchmark", "b", "", IPCServer::on_pause_benchmark, SD_BUS_VTABLE_UNPRIVILEGED),
+        SD_BUS_METHOD("get_stats_state", "", "s", IPCServer::on_get_stats_state, SD_BUS_VTABLE_UNPRIVILEGED),
+        SD_BUS_METHOD("reload_cfg", "", "b", IPCServer::on_reload_cfg, SD_BUS_VTABLE_UNPRIVILEGED),
+        SD_BUS_METHOD("toggle_hud_position", "", "s", IPCServer::on_toggle_hud_position, SD_BUS_VTABLE_UNPRIVILEGED),
+        SD_BUS_METHOD("start_logging", "", "b", IPCServer::on_start_logging, SD_BUS_VTABLE_UNPRIVILEGED),
+        SD_BUS_METHOD("stop_logging", "", "b", IPCServer::on_stop_logging, SD_BUS_VTABLE_UNPRIVILEGED),
+        SD_BUS_METHOD("toggle_logging", "", "b", IPCServer::on_toggle_logging, SD_BUS_VTABLE_UNPRIVILEGED),
         SD_BUS_VTABLE_END
     };
 

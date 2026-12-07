@@ -61,6 +61,69 @@ void MangoHudServer::update_visibility() {
     }
 }
 
+void MangoHudServer::broadcast_config() {
+    std::vector<std::shared_ptr<Client>> clients;
+    {
+        std::lock_guard lock(ipc->clients_mtx);
+        clients = ipc->clients;
+    }
+    for (auto& client : clients)
+        client->send_config();
+}
+
+std::string MangoHudServer::execute_action(std::string_view action) {
+    if (action == "toggle_hud") {
+        auto& hidden = config->hide_hud;
+        bool previous = hidden.load();
+        while (!hidden.compare_exchange_weak(previous, !previous)) {}
+        update_visibility();
+        return !previous ? "true" : "false";
+    }
+    if (action == "toggle_hud_position") {
+        const std::string next_pos = config->cycle_hud_position();
+        broadcast_config();
+        return next_pos;
+    }
+    if (action == "toggle_logging") {
+        const bool next = !(config->get<bool>("log_hardware_csv") ||
+                            config->get<bool>("log_frame_csv"));
+        const std::string val = next ? "true" : "false";
+        config->set_option("log_hardware_csv", val);
+        config->set_option("log_frame_csv", val);
+        return val;
+    }
+    if (action == "reset_stats") {
+        config->bump_reset_token("statistics_reset_token");
+        return "ok";
+    }
+    if (action == "reset_sensor_metrics") {
+        config->bump_reset_token("sensor_stats_reset_token");
+        return "ok";
+    }
+    if (action == "reset_fps_metrics") {
+        config->bump_reset_token("benchmark_reset_token");
+        return "ok";
+    }
+    if (action == "pause_stats") {
+        const bool next = !(config->get<bool>("sensor_stats_paused") ||
+                            config->get<bool>("benchmark_paused"));
+        const std::string val = next ? "true" : "false";
+        config->set_option("sensor_stats_paused", val);
+        config->set_option("benchmark_paused", val);
+        if (metrics)
+            metrics->sync_pause_state();
+        return val;
+    }
+    if (action == "reload_cfg") {
+        const bool reloaded = config->force_reload_config();
+        update_visibility();
+        broadcast_config();
+        return reloaded ? "true" : "false";
+    }
+    SPDLOG_WARN("Unknown server action '{}'", action);
+    return "unknown";
+}
+
 std::shared_ptr<VkCtx> MangoHudServer::vk(int64_t renderer) {
     std::lock_guard lock(vk_ctx_m);
 

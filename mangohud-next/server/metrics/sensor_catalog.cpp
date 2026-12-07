@@ -856,7 +856,13 @@ struct Cache {
     std::map<std::string, std::vector<double>, std::less<>> histories;
     Clock::time_point discovery{};
     Clock::time_point sampled{};
+    Clock::time_point stats_started{};
     Clock::time_point pause_started{};
+    Clock::duration paused_total{};
+    Clock::time_point pub_stats_started{};
+    Clock::time_point pub_pause_started{};
+    Clock::duration pub_paused_total{};
+    bool pub_paused = false;
     bool needs_discovery = false;
     bool diagnostics = false;
     bool allow_unverified = false;
@@ -1139,9 +1145,13 @@ void update(const std::vector<std::string>& selections, bool diagnostics,
             state.selections.clear();
             state.sensors.clear();
             state.readings.clear();
+            state.stats_started = Clock::time_point{};
+            state.paused_total = {};
             std::lock_guard publish_guard(state.published);
             state.samples.clear();
             state.histories.clear();
+            state.pub_stats_started = Clock::time_point{};
+            state.pub_paused_total = {};
             state.revision.fetch_add(1, std::memory_order_relaxed);
         }
         return;
@@ -1278,6 +1288,12 @@ void update(const std::vector<std::string>& selections, bool diagnostics,
         if (!reading.sparkline.empty())
             histories.emplace(id, std::vector<double>(reading.sparkline.begin(), reading.sparkline.end()));
     }
+    if (state.stats_started == Clock::time_point{}) {
+        state.stats_started = now;
+        state.paused_total = {};
+        if (state.paused)
+            state.pause_started = now;
+    }
     state.selections = selections;
     state.diagnostics = diagnostics;
     state.allow_unverified = allow_unverified;
@@ -1286,6 +1302,10 @@ void update(const std::vector<std::string>& selections, bool diagnostics,
     std::lock_guard publish_guard(state.published);
     state.samples = std::move(samples);
     state.histories = std::move(histories);
+    state.pub_stats_started = state.stats_started;
+    state.pub_pause_started = state.pause_started;
+    state.pub_paused_total = state.paused_total;
+    state.pub_paused = state.paused;
     state.revision.fetch_add(1, std::memory_order_relaxed);
 }
 
@@ -1293,11 +1313,14 @@ void reset_stats()
 {
     auto& state = cache();
     std::lock_guard worker_guard(state.worker);
+    const auto now = Clock::now();
     for (auto& [_, reading] : state.readings)
         reading.reset_stats();
     state.sampled = Clock::time_point{};
-    if (state.paused)
-        state.pause_started = Clock::now();
+    state.stats_started = state.selections.empty() ? Clock::time_point{} : now;
+    state.paused_total = {};
+    if (state.paused && state.stats_started != Clock::time_point{})
+        state.pause_started = state.stats_started;
     std::lock_guard publish_guard(state.published);
     for (auto& [_, entry] : state.samples) {
         entry.second.minimum.reset();
@@ -1306,6 +1329,10 @@ void reset_stats()
         entry.second.sample_count = 0;
     }
     state.histories.clear();
+    state.pub_stats_started = state.stats_started;
+    state.pub_pause_started = state.pause_started;
+    state.pub_paused_total = state.paused_total;
+    state.pub_paused = state.paused;
     state.revision.fetch_add(1, std::memory_order_relaxed);
 }
 
@@ -1322,6 +1349,7 @@ void set_paused(bool paused)
             reading.has_prev_valid = false;
     } else if (state.pause_started != Clock::time_point{}) {
         const auto pause_dur = now - state.pause_started;
+        state.paused_total += pause_dur;
         for (auto& [_, reading] : state.readings) {
             reading.has_prev_valid = false;
             for (auto& ws : reading.window_samples)
@@ -1330,14 +1358,50 @@ void set_paused(bool paused)
         state.pause_started = Clock::time_point{};
     }
     state.paused = paused;
+    {
+        std::lock_guard publish_guard(state.published);
+        state.pub_pause_started = state.pause_started;
+        state.pub_paused_total = state.paused_total;
+        state.pub_paused = state.paused;
+    }
     state.revision.fetch_add(1, std::memory_order_relaxed);
 }
 
 bool is_paused()
 {
     auto& state = cache();
-    std::lock_guard worker_guard(state.worker);
-    return state.paused;
+    std::lock_guard guard(state.published);
+    return state.pub_paused;
+}
+
+StatsState stats_state()
+{
+    auto& state = cache();
+    std::lock_guard guard(state.published);
+    StatsState out;
+    out.paused = state.pub_paused;
+    out.active_sensors = state.samples.size();
+    for (const auto& [_, entry] : state.samples)
+        out.total_samples += entry.second.sample_count;
+    if (state.pub_stats_started != Clock::time_point{}) {
+        const auto ref = state.pub_paused && state.pub_pause_started != Clock::time_point{}
+            ? state.pub_pause_started
+            : Clock::now();
+        const auto active = (ref - state.pub_stats_started) - state.pub_paused_total;
+        out.active_duration_s = std::max(0.0, std::chrono::duration<double>(active).count());
+    }
+    return out;
+}
+
+std::vector<std::pair<Sensor, Sample>> snapshot_samples()
+{
+    auto& state = cache();
+    std::lock_guard guard(state.published);
+    std::vector<std::pair<Sensor, Sample>> out;
+    out.reserve(state.samples.size());
+    for (const auto& [_, entry] : state.samples)
+        out.push_back(entry);
+    return out;
 }
 
 uint64_t publish_revision()

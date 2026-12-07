@@ -48,6 +48,8 @@ public:
     std::shared_ptr<Wayland> wayland(std::string_view display);
     std::vector<std::shared_ptr<Client>> clients_for_wayland(std::string_view display);
     void update_visibility();
+    void broadcast_config();
+    std::string execute_action(std::string_view action);
 
     ~MangoHudServer() {
         std::vector<std::shared_ptr<Client>> clients;

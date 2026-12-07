@@ -60,6 +60,23 @@ The config file is watched while MangoHud Next is running. Changes are reloaded 
 | `allowlist_only` | boolean | `false` | Only attach MangoHud Next to processes matched by `allowlist` (or `MANGOHUD_NEXT_ALLOW=1`/`MANGOHUD_NEXT_FORCE=1`). |
 | `include_unverified_sensors` | boolean | `false` | Opt-in to expose unverified/unlabeled hardware sensor channels (such as `it8628 temp1..6` and `in0..6`) as `UNVERIFIED` in the sensor catalog, HUD, JSON, and D-Bus outputs. Never enabled as confirmed readings by default. |
 | `include_unverified_in_stats` | boolean | `false` | Opt-in to include opted-in `UNVERIFIED` sensor samples in min/max/avg statistics accumulators. |
+| `hud_position` (`position`) | string | `""` (`auto`) | Preset HUD anchor (`top-left`, `top-center`, `top-right`, `middle-left`, `middle-right`, `bottom-left`, `bottom-center`, `bottom-right`, or `auto`). Applies across `app`, `layer`, Vulkan `inject`, and OpenGL `inject`. |
+| `benchmark` | boolean | `false` | Enable FPS/frametime benchmark accumulators (`BENCHMARK_*`). |
+| `benchmark_paused` | boolean | `false` | Pause FPS/benchmark accumulators and frame CSV logging while live metrics continue updating. |
+| `sensor_stats_paused` | boolean | `false` | Pause hardware sensor min/max/avg accumulators and hardware CSV logging while live metrics continue updating. |
+| `log_directory` (`output_folder`) | string | `""` (`~/.local/share/MangoHud/logs`) | Target directory for CSV logs (`~` expanded, created automatically if missing). |
+| `log_hardware_csv` | boolean | `false` | Write hardware sensor CSV (`hardware-<timestamp>.csv` + `*_summary.csv`). |
+| `log_frame_csv` | boolean | `false` | Write per-client frame CSV (`frames-<exe>-pid<pid>-<timestamp>.csv` + `*_summary.csv`). Works independently of `benchmark`. |
+| `log_hardware_interval_ms` | integer | `1000` | Sampling interval for hardware CSV rows (minimum 100 ms). |
+| `log_duration_s` | integer | `0` | Optional automatic CSV logging stop duration in active seconds (`0` = unlimited). |
+| `hotkey_toggle_hud` (`toggle_hud`) | string | `Shift_R+F12` | Toggle HUD visibility while a game window is focused. |
+| `hotkey_toggle_hud_position` (`toggle_hud_position`) | string | `Shift_R+F11` | Cycle HUD position preset (`top-left` .. `bottom-right`). |
+| `hotkey_toggle_logging` (`toggle_logging`) | string | `Ctrl+Shift+F12` | Start/stop hardware + frame CSV logging. |
+| `hotkey_reset_stats` (`reset_stats`) | string | `Ctrl+Shift+F11` | Reset both hardware and FPS/benchmark statistics. |
+| `hotkey_reset_sensor_metrics` (`reset_sensor_metrics`) | string | `""` | Reset hardware sensor statistics only. |
+| `hotkey_reset_fps_metrics` (`reset_fps_metrics`) | string | `""` | Reset FPS/benchmark statistics only. |
+| `hotkey_pause_stats` (`pause_stats`) | string | `Ctrl+Shift+F10` | Pause/resume both hardware and FPS/benchmark statistics. |
+| `hotkey_reload_cfg` (`reload_cfg`) | string | `""` | Force reload `MangoHud.yml` and push updated config to clients. |
 | `aliases` | map of strings | `{}` | Optional display aliases keyed by full sensor/label string or metric name (e.g. `CPU_NAME: "i5-6500"`). |
 
 ## Runtime options
@@ -67,6 +84,7 @@ The config file is watched while MangoHud Next is running. Changes are reloaded 
 ```sh
 mangohud-next set_option fps_limit 60
 mangohud-next set_option no_display true
+mangohud-next set_option hud_position bottom-right
 mangohud-next set_option blacklist '[game.exe, another-game]'
 ```
 
@@ -74,20 +92,43 @@ Values follow the config option's type. Changes last until the config reloads
 or the server restarts. `blacklist` and `output` changes do not apply to active
 clients.
 
-## HUD Visibility over D-Bus
+## Statistics Reset, Pause, Logging & Control (CLI and D-Bus)
 
-Hide or show the HUD while the server is running:
-
-```sh
-busctl --user call io.mangohud.socket /io/mangohud/socket io.mangohud.socket1 hide_hud b true
-busctl --user call io.mangohud.socket /io/mangohud/socket io.mangohud.socket1 hide_hud b false
-```
-
-Toggle visibility (returns whether the HUD is now hidden):
+Control commands via `mangohud-next` (forwarded to D-Bus `io.mangohud.socket` / `/io/mangohud/socket` interface `io.mangohud.socket1`):
 
 ```sh
-busctl --user call io.mangohud.socket /io/mangohud/socket io.mangohud.socket1 toggle_hud
+mangohud-next toggle_hud
+mangohud-next toggle_hud_position
+mangohud-next reset_stats
+mangohud-next reset_sensor_metrics
+mangohud-next reset_fps_metrics
+mangohud-next pause_stats          # toggles pause state
+mangohud-next pause_stats true     # pauses both HW & FPS stats
+mangohud-next resume_stats         # resumes both HW & FPS stats
+mangohud-next pause_sensor_stats true
+mangohud-next pause_benchmark true
+mangohud-next get_stats_state      # returns JSON with pause state, active duration_s, FPS stats, and CSV paths
+mangohud-next start_logging
+mangohud-next stop_logging
+mangohud-next toggle_logging
+mangohud-next reload_cfg
 ```
+
+Direct D-Bus methods on `io.mangohud.socket1`:
+- `reset_stats()`, `reset_sensor_metrics()`, `reset_fps_metrics()`
+- `pause_stats(b)`, `resume_stats()`, `toggle_pause_stats() -> b`
+- `pause_sensor_stats(b)`, `pause_benchmark(b)`
+- `get_stats_state() -> s`
+- `start_logging() -> b`, `stop_logging() -> b`, `toggle_logging() -> b`
+- `toggle_hud() -> b`, `hide_hud(b)`, `toggle_hud_position() -> s`, `reload_cfg() -> b`
+
+While paused, live HUD values continue updating, statistics accumulators and active durations freeze without emitting `0`/`NaN`/`Inf` or resume-time spikes, and CSV writers omit paused intervals.
+
+### CSV Schemas
+- **Hardware CSV** (`hardware-<timestamp>.csv`): `timestamp_utc,unix_ms,elapsed_ms,paused,sensor_id,status,value,unit`
+- **Hardware Summary CSV** (`hardware-<timestamp>_summary.csv`): `metric_id,label,unit,status,sample_count,active_duration_s,min,max,avg`
+- **Frame CSV** (`frames-<exe>-pid<pid>-<timestamp>.csv`): `timestamp_utc,monotonic_ns,elapsed_ms,sequence,frametime_ms,fps`
+- **Frame Summary CSV** (`frames-<exe>-pid<pid>-<timestamp>_summary.csv`): `pid,app_name,frames,duration_s,fps_avg,fps_min,fps_max,fps_1_low,fps_01_low,ft_avg_ms,ft_min_ms,ft_max_ms`
 
 ## Hud Windows
 

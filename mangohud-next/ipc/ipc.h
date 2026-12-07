@@ -60,4 +60,18 @@ private:
     static int on_set_option(sd_bus_message *m, void *userdata, sd_bus_error*);
     static int on_hide_hud(sd_bus_message *m, void *userdata, sd_bus_error*);
     static int on_toggle_hud(sd_bus_message *m, void *userdata, sd_bus_error*);
+    static int on_reset_stats(sd_bus_message *m, void *userdata, sd_bus_error*);
+    static int on_reset_sensor_metrics(sd_bus_message *m, void *userdata, sd_bus_error*);
+    static int on_reset_fps_metrics(sd_bus_message *m, void *userdata, sd_bus_error*);
+    static int on_pause_stats(sd_bus_message *m, void *userdata, sd_bus_error*);
+    static int on_resume_stats(sd_bus_message *m, void *userdata, sd_bus_error*);
+    static int on_toggle_pause_stats(sd_bus_message *m, void *userdata, sd_bus_error*);
+    static int on_pause_sensor_stats(sd_bus_message *m, void *userdata, sd_bus_error*);
+    static int on_pause_benchmark(sd_bus_message *m, void *userdata, sd_bus_error*);
+    static int on_get_stats_state(sd_bus_message *m, void *userdata, sd_bus_error*);
+    static int on_reload_cfg(sd_bus_message *m, void *userdata, sd_bus_error*);
+    static int on_toggle_hud_position(sd_bus_message *m, void *userdata, sd_bus_error*);
+    static int on_start_logging(sd_bus_message *m, void *userdata, sd_bus_error*);
+    static int on_stop_logging(sd_bus_message *m, void *userdata, sd_bus_error*);
+    static int on_toggle_logging(sd_bus_message *m, void *userdata, sd_bus_error*);
 };

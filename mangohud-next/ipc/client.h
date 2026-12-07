@@ -230,6 +230,7 @@ private:
     sd_bus_slot* spdlog_slot = nullptr;
     sd_bus_slot* frame_slot = nullptr;
     sd_bus_slot* import_failed_slot = nullptr;
+    sd_bus_slot* hotkey_action_slot = nullptr;
     std::mutex work_mtx;
     std::queue<std::packaged_task<void()>> work_q;
     std::shared_ptr<spdlog::logger> logger;
@@ -249,6 +250,7 @@ private:
     static int spdlog_msg(sd_bus_message* m, void* userdata, sd_bus_error*);
     static int on_frame(sd_bus_message* m, void* userdata, sd_bus_error*);
     static int on_import_failed(sd_bus_message* m, void* userdata, sd_bus_error*);
+    static int on_hotkey_action(sd_bus_message* m, void* userdata, sd_bus_error*);
     static int on_bus_disconnected(sd_bus_message *m, void *userdata, sd_bus_error *ret_error);
     void process_work();
     template <class F>

@@ -15,6 +15,7 @@
 #include <unordered_map>
 #include <utility>
 #include <vector>
+#include <xkbcommon/xkbcommon.h>
 
 #include "../server/common/helpers.hpp"
 #include "../ipc/ipc_client.h"
@@ -72,10 +73,19 @@ struct seat_data {
     wl_keyboard* keyboard = nullptr;
     wl_event_queue* queue = nullptr;
     wl_display* display = nullptr;
+    Wayland* wayland = nullptr;
     uint32_t registry_name = 0;
     std::string seat_name;
     focus_state focus;
+    xkb_context* xkb_ctx = nullptr;
+    xkb_keymap* xkb_keymap_ = nullptr;
+    xkb_state* xkb_state_ = nullptr;
+    std::unordered_map<uint32_t, std::vector<uint32_t>> pressed_keys;
     mutable std::mutex state_m;
+
+    ~seat_data() {
+        destroy_xkb();
+    }
 
     seat_focus_snapshot update(uint64_t now) {
         std::lock_guard lock(state_m);
@@ -93,6 +103,8 @@ struct seat_data {
         std::lock_guard lock(state_m);
         focus.keyboard.active = active;
         focus.keyboard.time_ns = time_ns;
+        if (!active)
+            pressed_keys.clear();
         return make_snapshot();
     }
 
@@ -118,7 +130,27 @@ struct seat_data {
         return make_snapshot();
     }
 
+    void destroy_xkb() {
+        if (xkb_state_) {
+            xkb_state_unref(xkb_state_);
+            xkb_state_ = nullptr;
+        }
+        if (xkb_keymap_) {
+            xkb_keymap_unref(xkb_keymap_);
+            xkb_keymap_ = nullptr;
+        }
+        if (xkb_ctx) {
+            xkb_context_unref(xkb_ctx);
+            xkb_ctx = nullptr;
+        }
+    }
+
     void release_keyboard() {
+        {
+            std::lock_guard lock(state_m);
+            pressed_keys.clear();
+            destroy_xkb();
+        }
         if (!keyboard)
             return;
 
@@ -182,6 +214,8 @@ struct surface_data {
     wp_viewport* viewport = nullptr;
     wp_fractional_scale_v1* fractional_scale = nullptr;
     std::atomic<uint32_t> preferred_scale{120};
+    int32_t last_sub_x = 0;
+    int32_t last_sub_y = 0;
     bool attached = false;
     bool flush_pending(bool pending) { return flush_pending_.exchange(pending, std::memory_order_acq_rel); }
 
@@ -380,11 +414,12 @@ private:
     static void on_global_remove(void* data, wl_globals& global, uint32_t name);
     static void on_seat_capabilities(void* data, wl_seat*, uint32_t capabilities);
     static void on_seat_name(void* data, wl_seat*, const char* name);
-    static void on_keyboard_keymap(void*, wl_keyboard*, uint32_t, int32_t fd, uint32_t);
-    static void on_keyboard_enter(void* data, wl_keyboard*, uint32_t, wl_surface*, wl_array*);
+    static void on_keyboard_keymap(void* data, wl_keyboard*, uint32_t format, int32_t fd, uint32_t size);
+    static void on_keyboard_enter(void* data, wl_keyboard*, uint32_t, wl_surface*, wl_array* keys);
     static void on_keyboard_leave(void* data, wl_keyboard*, uint32_t, wl_surface*);
-    static void on_keyboard_key(void*, wl_keyboard*, uint32_t, uint32_t, uint32_t, uint32_t) {}
-    static void on_keyboard_modifiers(void*, wl_keyboard*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) {}
+    static void on_keyboard_key(void* data, wl_keyboard*, uint32_t serial, uint32_t time, uint32_t key, uint32_t state);
+    static void on_keyboard_modifiers(void* data, wl_keyboard*, uint32_t serial, uint32_t mods_depressed,
+                                      uint32_t mods_latched, uint32_t mods_locked, uint32_t group);
     static void on_keyboard_repeat_info(void*, wl_keyboard*, int32_t, int32_t) {}
     static void on_preferred_scale(void* data, wp_fractional_scale_v1*, uint32_t scale);
     static void on_presentation_feedback_sync_output(void*, struct wp_presentation_feedback*, wl_output*) {}
@@ -432,6 +467,7 @@ private:
     void update_import(const std::shared_ptr<surface_data>& surf_data);
     void set_presentation_focus(bool active, uint64_t time_ns);
     void update_focus();
+    void sync_hotkeys();
     void dispatch_events(const std::shared_ptr<surface_data>& surf_data);
     std::shared_ptr<shm_buffer> present(const std::shared_ptr<surface_data>& surf_data);
     void detach(const std::shared_ptr<surface_data>& surf_data, bool wait_for_server = true);

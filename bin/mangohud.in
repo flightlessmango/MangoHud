@@ -72,9 +72,85 @@ if [ "@mangohud_env@" = "MANGOHUD_NEXT" ]; then
             mangohud_next_dbus toggle_hud
             exit $?
             ;;
-        get_system|get_clients)
+        toggle_hud_position)
+            if [ "$#" -ne 1 ]; then
+                printf 'Usage: %s toggle_hud_position\n' "$0" >&2
+                exit 1
+            fi
+            mangohud_next_dbus toggle_hud_position
+            exit $?
+            ;;
+        reset_stats|reset_sensor_metrics|reset_fps_metrics|resume_stats|toggle_pause_stats|get_stats_state|reload_cfg|start_logging|stop_logging|toggle_logging|get_system|get_clients)
+            if [ "$#" -ne 1 ]; then
+                printf 'Usage: %s %s\n' "$0" "$1" >&2
+                exit 1
+            fi
             mangohud_next_dbus "$1"
             exit $?
+            ;;
+        pause_stats)
+            if [ "$#" -eq 1 ]; then
+                mangohud_next_dbus toggle_pause_stats
+                exit $?
+            elif [ "$#" -eq 2 ]; then
+                case "$2" in
+                    true|1|on|yes) val=true ;;
+                    false|0|off|no) val=false ;;
+                    *)
+                        printf 'Usage: %s pause_stats [true|false]\n' "$0" >&2
+                        exit 1
+                        ;;
+                esac
+                mangohud_next_dbus pause_stats b "$val"
+                exit $?
+            else
+                printf 'Usage: %s pause_stats [true|false]\n' "$0" >&2
+                exit 1
+            fi
+            ;;
+        pause_sensor_stats|pause_benchmark)
+            if [ "$#" -ne 2 ]; then
+                printf 'Usage: %s %s <true|false>\n' "$0" "$1" >&2
+                exit 1
+            fi
+            case "$2" in
+                true|1|on|yes) val=true ;;
+                false|0|off|no) val=false ;;
+                *)
+                    printf 'Usage: %s %s <true|false>\n' "$0" "$1" >&2
+                    exit 1
+                    ;;
+            esac
+            mangohud_next_dbus "$1" b "$val"
+            exit $?
+            ;;
+        --help|-h)
+            programname=$(basename "$0")
+            cat <<EOF
+Usage: $programname <program> [args...]
+   or: $programname <control-command>
+
+Control commands (over D-Bus io.mangohud.socket1):
+  set_option <option> <value>   Set runtime config option
+  hide_hud | show_hud           Hide or show HUD
+  toggle_hud                    Toggle HUD visibility
+  toggle_hud_position           Cycle HUD position preset
+  reset_stats                   Reset both hardware and FPS/benchmark statistics
+  reset_sensor_metrics          Reset hardware sensor statistics
+  reset_fps_metrics             Reset FPS/benchmark statistics
+  pause_stats [true|false]      Pause/resume or toggle all statistics
+  resume_stats                  Resume all paused statistics
+  toggle_pause_stats            Toggle statistics pause state
+  pause_sensor_stats <bool>     Pause/resume hardware sensor statistics
+  pause_benchmark <bool>        Pause/resume FPS/benchmark statistics
+  get_stats_state               Query current stats duration, pause state, and CSV paths (JSON)
+  start_logging | stop_logging  Start or stop CSV logging (hardware + frame)
+  toggle_logging                Toggle CSV logging
+  reload_cfg                    Force reload MangoHud.yml
+  get_system | get_clients      Query system or client metrics (JSON)
+  --version                     Show version
+EOF
+            exit 0
             ;;
     esac
 fi

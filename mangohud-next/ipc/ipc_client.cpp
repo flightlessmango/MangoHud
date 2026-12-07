@@ -61,20 +61,73 @@ int IPCClient::on_config(sd_bus_message* m, void* userdata, sd_bus_error*) {
     double fps_limit = 0;
     int layer_output = 0;
     int inject_output = 0;
-    int r = sd_bus_message_read(m, "dbb", &fps_limit, &layer_output, &inject_output);
+    uint32_t hud_pos = 0;
+    int r = sd_bus_message_read(m, "dbbu", &fps_limit, &layer_output, &inject_output, &hud_pos);
     if (r <= 0) {
         SPDLOG_ERROR("config parse: {} ({})", r, strerror(-r));
         return 0;
     }
 
+    std::vector<std::pair<std::string, std::string>> bindings;
+    r = sd_bus_message_enter_container(m, 'a', "(ss)");
+    if (r >= 0) {
+        for (;;) {
+            const char* action = nullptr;
+            const char* spec = nullptr;
+            r = sd_bus_message_read(m, "(ss)", &action, &spec);
+            if (r <= 0)
+                break;
+            if (action && spec)
+                bindings.emplace_back(action, spec);
+        }
+        sd_bus_message_exit_container(m);
+    }
+
     self->inject_output_.store(inject_output != 0, std::memory_order_release);
     self->layer_output_.store(layer_output != 0, std::memory_order_release);
+    if (hud_pos < static_cast<uint32_t>(HudPosition::Count))
+        self->hud_position_.store(hud_pos, std::memory_order_release);
     {
         std::lock_guard lock(self->m);
         self->fps_limit = fps_limit;
     }
+    {
+        std::lock_guard lock(self->hotkey_mtx);
+        self->hotkey_tracker_.set_bindings(bindings);
+        self->has_hotkeys_.store(self->hotkey_tracker_.has_bindings(), std::memory_order_release);
+    }
 
     return 0;
+}
+
+void IPCClient::clear_hotkeys_state() {
+    std::lock_guard lock(hotkey_mtx);
+    hotkey_tracker_.clear_pressed();
+}
+
+void IPCClient::update_hotkeys(const std::vector<uint32_t>& pressed_keysyms) {
+    if (!connected.load(std::memory_order_acquire) || !has_hotkeys_.load(std::memory_order_acquire))
+        return;
+
+    std::vector<mangohud_hotkeys::HotkeyAction> triggered;
+    {
+        std::lock_guard lock(hotkey_mtx);
+        triggered = hotkey_tracker_.update_pressed(pressed_keysyms);
+    }
+    for (const auto action : triggered) {
+        std::string name = mangohud_hotkeys::action_name(action);
+        if (name.empty())
+            continue;
+        post([this, name = std::move(name)] {
+            if (!bus)
+                return;
+            int r = sd_bus_emit_signal(bus, kObjPath, kIface, "hotkey_action", "s", name.c_str());
+            if (r < 0) {
+                SPDLOG_DEBUG("hotkey_action signal failed: {} ({})", r, strerror(-r));
+                bus_failed = true;
+            }
+        });
+    }
 }
 
 int IPCClient::on_incompatible(sd_bus_message* m, void* userdata, sd_bus_error*) {

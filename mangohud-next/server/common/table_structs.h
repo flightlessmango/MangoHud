@@ -141,6 +141,18 @@ struct hudTable {
     std::vector<std::vector<MaybeCell>> rows;
 };
 
+enum class HudPosition : uint32_t {
+    TopLeft = 0,
+    TopCenter = 1,
+    TopRight = 2,
+    MiddleLeft = 3,
+    MiddleRight = 4,
+    BottomLeft = 5,
+    BottomCenter = 6,
+    BottomRight = 7,
+    Count = 8,
+};
+
 struct HudWindow {
     bool background = true;
     ImVec2 position = {10.0f, 10.0f};
@@ -149,6 +161,8 @@ struct HudWindow {
 
 struct HudConfig {
     std::string font = "default";
+    bool use_position_preset = false;
+    HudPosition position_preset = HudPosition::TopLeft;
     std::vector<HudWindow> windows;
 
     HudConfig() {

@@ -18,6 +18,8 @@
 #include <spdlog/pattern_formatter.h>
 #include "client.h"
 #include "protocol.h"
+#include "../utils/hotkeys.h"
+#include "../server/common/table_structs.h"
 
 class spdlogSink;
 class Layer;
@@ -45,7 +47,7 @@ class IPCClient {
 public:
     std::atomic<uint64_t> import_generation{0};
     std::atomic<bool> connected{false};
-    std::mutex m;
+    mutable std::mutex m;
     Fdinfo fdinfo;
     std::atomic<float> fps_limit{0};
     std::atomic<uint32_t> refresh_ns{7'000'000};
@@ -61,6 +63,16 @@ public:
     std::string waylandDisplay;
     bool inject_output() const { return inject_output_.load(std::memory_order_acquire); }
     bool layer_output() const { return layer_output_.load(std::memory_order_acquire); }
+    HudPosition hud_position() const {
+        return static_cast<HudPosition>(hud_position_.load(std::memory_order_acquire));
+    }
+    std::pair<uint32_t, uint32_t> resolution_dims() const {
+        std::lock_guard lock(m);
+        return {resolution_width, resolution_height};
+    }
+    bool has_hotkeys() const { return has_hotkeys_.load(std::memory_order_acquire); }
+    void update_hotkeys(const std::vector<uint32_t>& pressed_keysyms);
+    void clear_hotkeys_state();
     bool gamescopeSession = false;
     bool waylandSurface = false;
     int buffer_size = 0;
@@ -151,6 +163,10 @@ private:
     ClientInfo client_info;
     std::atomic<bool> layer_output_{true};
     std::atomic<bool> inject_output_{false};
+    std::atomic<uint32_t> hud_position_{static_cast<uint32_t>(HudPosition::TopLeft)};
+    std::atomic<bool> has_hotkeys_{false};
+    std::mutex hotkey_mtx;
+    mangohud_hotkeys::HotkeyTracker hotkey_tracker_;
     Backend api = Backend::NONE;
 
     inline static std::atomic<bool> incompatible{false};

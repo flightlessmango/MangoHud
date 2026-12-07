@@ -45,6 +45,9 @@ inline std::string get_config_dir() {
     throw std::runtime_error("Cannot determine config directory (no XDG_CONFIG_HOME or HOME)");
 }
 
+std::optional<HudPosition> parse_hud_position_name(std::string_view text);
+const char* hud_position_to_string(HudPosition pos);
+
 class Config {
 public:
     mutable std::shared_mutex m;
@@ -134,6 +137,25 @@ public:
             }
         }
 
+        // Accept Classic-compatible alias option names when primary key is absent
+        for (const auto& [alias_sv, target_sv] : option_aliases_) {
+            if (root[std::string(target_sv)])
+                continue;
+            YAML::Node n = root[std::string(alias_sv)];
+            if (!n)
+                continue;
+            const auto spec_it = possible_.find(target_sv);
+            if (spec_it == possible_.end())
+                continue;
+            try {
+                auto value = to_value(spec_it->second, n);
+                if (value)
+                    options_[std::string(target_sv)] = std::move(*value);
+            } catch (const YAML::BadConversion&) {
+                SPDLOG_ERROR("bad conversion for alias key: {}", alias_sv);
+            }
+        }
+
         if (const auto aliases_node = root["aliases"]; aliases_node && aliases_node.IsMap()) {
             for (const auto& kv : aliases_node) {
                 try {
@@ -164,6 +186,32 @@ public:
 
         return false;
     }
+
+    bool force_reload_config() {
+        if (config_path.empty())
+            return false;
+        configSig now;
+        read_sig(config_path.c_str(), now);
+        prev_sig = now;
+        parse_table(config_path);
+        return now.exists;
+    }
+
+    int bump_reset_token(std::string_view key) {
+        std::lock_guard lock(m);
+        auto it = options_.find(std::string(key));
+        if (it == options_.end())
+            return 0;
+        if (auto* cur = std::get_if<int>(&it->second)) {
+            ++(*cur);
+            return *cur;
+        }
+        return 0;
+    }
+
+    std::string cycle_hud_position();
+    std::optional<HudPosition> configured_hud_position() const;
+    std::vector<std::pair<std::string, std::string>> get_hotkeys() const;
 
     std::optional<std::string> set_option(std::string_view key, const std::string& text);
     void parse_table(std::string);
@@ -206,6 +254,19 @@ private:
         Value val;
     };
 
+    static inline const std::unordered_map<std::string_view, std::string_view> option_aliases_ = {
+        {"toggle_hud", "hotkey_toggle_hud"},
+        {"toggle_hud_position", "hotkey_toggle_hud_position"},
+        {"toggle_logging", "hotkey_toggle_logging"},
+        {"reset_stats", "hotkey_reset_stats"},
+        {"reset_sensor_metrics", "hotkey_reset_sensor_metrics"},
+        {"reset_fps_metrics", "hotkey_reset_fps_metrics"},
+        {"pause_stats", "hotkey_pause_stats"},
+        {"reload_cfg", "hotkey_reload_cfg"},
+        {"position", "hud_position"},
+        {"output_folder", "log_directory"},
+    };
+
     static inline const std::unordered_map<std::string_view, Spec> possible_ = {
         {"allowlist", Spec{StringList, std::vector<std::string>{}}},
         {"allowlist_only", Spec{Bool, false}},
@@ -214,6 +275,7 @@ private:
         {"font", Spec{String, std::string("default")}},
         {"font_size", Spec{Int, 24}},
         {"fps_limit", Spec{Double, 0.0}},
+        {"hud_position", Spec{String, std::string{}}},
         {"include_unverified_sensors", Spec{Bool, false}},
         {"include_unverified_in_stats", Spec{Bool, false}},
         {"no_display", Spec{Bool, false}},
@@ -222,14 +284,25 @@ private:
         {"sensors", Spec{StringList, std::vector<std::string>{}}},
         {"sensor_diagnostics", Spec{Bool, false}},
         {"sensor_stats_paused", Spec{Bool, false}},
+        {"sensor_stats_reset_token", Spec{Int, 0}},
         {"sensor_avg_window_ms", Spec{Int, 0}},
         {"benchmark", Spec{Bool, false}},
         {"benchmark_paused", Spec{Bool, false}},
+        {"benchmark_reset_token", Spec{Int, 0}},
         {"statistics_reset_token", Spec{Int, 0}},
         {"log_directory", Spec{String, std::string{}}},
         {"log_hardware_csv", Spec{Bool, false}},
         {"log_frame_csv", Spec{Bool, false}},
         {"log_hardware_interval_ms", Spec{Int, 1000}},
+        {"log_duration_s", Spec{Int, 0}},
+        {"hotkey_toggle_hud", Spec{String, std::string("Shift_R+F12")}},
+        {"hotkey_toggle_hud_position", Spec{String, std::string("Shift_R+F11")}},
+        {"hotkey_toggle_logging", Spec{String, std::string("Ctrl+Shift+F12")}},
+        {"hotkey_reset_stats", Spec{String, std::string("Ctrl+Shift+F11")}},
+        {"hotkey_reset_sensor_metrics", Spec{String, std::string{}}},
+        {"hotkey_reset_fps_metrics", Spec{String, std::string{}}},
+        {"hotkey_pause_stats", Spec{String, std::string("Ctrl+Shift+F10")}},
+        {"hotkey_reload_cfg", Spec{String, std::string{}}},
     };
 
     static std::optional<Value> to_value(const Spec& spec, const YAML::Node& n)

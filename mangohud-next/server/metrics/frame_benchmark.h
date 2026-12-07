@@ -40,6 +40,13 @@ public:
 
     void baseline(uint64_t seq, uint64_t ns) { previous = Stamp{seq, ns}; }
 
+    void reset() {
+        previous.reset();
+        result = Result{};
+        samples.clear();
+        next_lows = {};
+    }
+
     bool already_seen(uint64_t seq, uint64_t ns) const {
         return previous && seq <= previous->seq && ns <= previous->ns;
     }
@@ -57,8 +64,12 @@ public:
         auto work = samples;
         const size_t n = (work.size() + 99) / 100;
         std::partial_sort(work.begin(), work.begin() + n, work.end(), std::greater<float>{});
-        auto low = [&](size_t count) {
-            return count * 1000.0 / std::accumulate(work.begin(), work.begin() + count, 0.0);
+        auto low = [&](size_t count) -> std::optional<double> {
+            const double sum = std::accumulate(work.begin(), work.begin() + count, 0.0);
+            if (!(sum > 0.0) || !std::isfinite(sum))
+                return std::nullopt;
+            const double fps = count * 1000.0 / sum;
+            return std::isfinite(fps) ? std::optional<double>{fps} : std::nullopt;
         };
         result.low_1 = low(n);
         if (work.size() >= 1000)

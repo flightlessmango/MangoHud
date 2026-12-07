@@ -112,6 +112,7 @@ private:
     wp_fractional_scale_v1* fractional_scale = nullptr;
     uint32_t preferred_scale = 120;
     zwlr_layer_surface_v1* layer_surface = nullptr;
+    uint32_t current_anchor = ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT;
     bool configured = false;
     bool hidden = false;
     bool mapped = false;

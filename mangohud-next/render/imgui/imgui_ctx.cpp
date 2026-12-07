@@ -212,10 +212,14 @@ bool ImGuiCtx::draw(uint32_t w, uint32_t h, Resolution& size, BufferSet* buf, Ba
 
     std::vector<HudWindow> windows;
     std::string font_path;
+    bool use_position_preset = false;
+    HudPosition position_preset = HudPosition::TopLeft;
     {
         std::lock_guard lock(hud_m);
         windows = hud->windows;
         font_path = hud->font;
+        use_position_preset = hud->use_position_preset;
+        position_preset = hud->position_preset;
     }
     ImGui::SetCurrentContext(imgui);
     ImPlot::SetCurrentContext(implot);
@@ -238,6 +242,36 @@ bool ImGuiCtx::draw(uint32_t w, uint32_t h, Resolution& size, BufferSet* buf, Ba
         font_extent = ImMax(font_extent, layout.font_extent);
         const uint32_t window_w = std::ceil(layout.size.x);
         const uint32_t window_h = std::ceil(layout.size.y);
+        if (use_position_preset && windows.size() == 1) {
+            constexpr float margin = 10.0f;
+            float px = margin;
+            float py = margin;
+            const float fw = static_cast<float>(w);
+            const float fh = static_cast<float>(h);
+            const float fww = static_cast<float>(window_w);
+            const float fwh = static_cast<float>(window_h);
+            switch (position_preset) {
+            case HudPosition::TopLeft:
+                px = margin; py = margin; break;
+            case HudPosition::TopCenter:
+                px = std::max(margin, (fw - fww) * 0.5f); py = margin; break;
+            case HudPosition::TopRight:
+                px = std::max(margin, fw - fww - margin); py = margin; break;
+            case HudPosition::MiddleLeft:
+                px = margin; py = std::max(margin, (fh - fwh) * 0.5f); break;
+            case HudPosition::MiddleRight:
+                px = std::max(margin, fw - fww - margin); py = std::max(margin, (fh - fwh) * 0.5f); break;
+            case HudPosition::BottomLeft:
+                px = margin; py = std::max(margin, fh - fwh - margin); break;
+            case HudPosition::BottomCenter:
+                px = std::max(margin, (fw - fww) * 0.5f); py = std::max(margin, fh - fwh - margin); break;
+            case HudPosition::BottomRight:
+                px = std::max(margin, fw - fww - margin); py = std::max(margin, fh - fwh - margin); break;
+            case HudPosition::Count:
+                break;
+            }
+            window.position = {px, py};
+        }
         const std::string name = "HUD##" + std::to_string(i);
         ImGui::SetNextWindowSize({float(window_w), float(window_h)});
         ImGui::SetNextWindowPos(window.position, ImGuiCond_Always);

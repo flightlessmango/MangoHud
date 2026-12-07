@@ -23,8 +23,14 @@ private:
     void dispatch_events(xcb_connection_t* connection);
     void update_ancestors(xcb_connection_t* connection);
     void update_focus(xcb_connection_t* connection);
+    void refresh_keymap(xcb_connection_t* connection);
+    void poll_hotkeys(xcb_connection_t* connection);
     xcb_window_t watched_window = XCB_WINDOW_NONE;
     std::vector<xcb_window_t> window_ancestors;
+    uint8_t min_keycode = 8;
+    uint8_t max_keycode = 255;
+    uint8_t keysyms_per_keycode = 0;
+    std::vector<xcb_keysym_t> keysyms_table;
 
     std::shared_ptr<IPCClient> ipc;
     std::mutex m;

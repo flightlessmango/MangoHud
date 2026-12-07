@@ -60,6 +60,13 @@ const char* status_text(SampleStatus status);
 const char* status_code(SampleStatus status);
 const char* kind_text(SensorKind kind);
 std::string_view sensor_group(std::string_view id);
+struct StatsState {
+    bool paused = false;
+    double active_duration_s = 0.0;
+    uint64_t total_samples = 0;
+    size_t active_sensors = 0;
+};
+
 void update(const std::vector<std::string>& selections,
             bool diagnostics = false,
             unsigned default_avg_window_ms = 0,
@@ -68,6 +75,8 @@ void update(const std::vector<std::string>& selections,
 void reset_stats();
 void set_paused(bool paused);
 bool is_paused();
+StatsState stats_state();
+std::vector<std::pair<Sensor, Sample>> snapshot_samples();
 uint64_t publish_revision();
 std::vector<double> history(std::string_view id);
 std::optional<std::pair<Sensor, Sample>> get(std::string_view id);
