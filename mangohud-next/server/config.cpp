@@ -342,6 +342,24 @@ static bool parse_table_node(hudTable& table, YAML::Node table_node, int font_si
             if (cell["graph"]) {
                 GraphCell gc;
                 gc.ref = parse_value(cell["graph"]);
+                auto read_graph_number = [&](const char* key, float fallback, float low, float high) {
+                    if (!cell[key])
+                        return fallback;
+                    const float value = cell[key].as<float>();
+                    if (!std::isfinite(value) || value < low || value > high)
+                        throw std::runtime_error(std::string("invalid graph ") + key);
+                    return value;
+                };
+                auto& graph = gc.graph_style;
+                graph.width = read_graph_number("width", graph.width, 1, 4096);
+                graph.height = read_graph_number("height", graph.height, 1, 4096);
+                graph.min = read_graph_number("min", graph.min, -1.0e9f, 1.0e9f);
+                graph.max = read_graph_number("max", graph.max, -1.0e9f, 1.0e9f);
+                graph.line_width = read_graph_number("line_width", graph.line_width, 0.1f, 32);
+                if (graph.min >= graph.max)
+                    throw std::runtime_error("graph min must be less than max");
+                if (cell["color"])
+                    gc.color = cell["color"].as<std::string>();
                 gc.style = parse_cell_style(cell);
                 parsed_row.push_back(Cell{gc});
                 append_colspan_placeholders(parsed_row, gc.style);

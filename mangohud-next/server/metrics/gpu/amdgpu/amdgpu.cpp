@@ -158,6 +158,21 @@ bool AMDGPU::get_is_other_throttled() {
         return false;
 }
 
+unsigned AMDGPU::optional_readings() {
+    unsigned readings = 0;
+    if (hwmon.has_sample("memory_temp"))
+        readings |= GPU_MEMORY_TEMP;
+    if (hwmon.has_sample("junction_temp"))
+        readings |= GPU_JUNCTION_TEMP;
+    const bool disabled = hwmon.has_sample("fan_enable") &&
+        hwmon.get_sensor_value("fan_enable") == 0;
+    const bool receiver = metrics_available && gpu_metrics.valid
+        ? gpu_metrics.metrics.fan_speed != UINT16_MAX : hwmon.has_sample("fan");
+    if (!disabled && receiver)
+        readings |= GPU_FAN_SPEED;
+    return readings;
+}
+
 int AMDGPU::get_fan_speed() {
     if (metrics_available && gpu_metrics.valid)
         return gpu_metrics.metrics.fan_speed;

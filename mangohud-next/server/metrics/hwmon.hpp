@@ -29,6 +29,7 @@ private:
         std::string path;
         unsigned char id = 0;
         uint64_t val = 0;
+        bool valid = false;
     };
 
     std::map<std::string, sensor> sensors;
@@ -47,6 +48,7 @@ public:
 
     bool is_exists(const std::string& generic_name);
     bool is_open(const std::string& generic_name);
+    bool has_sample(const std::string& generic_name) const;
     uint64_t get_sensor_value(const std::string& generic_name);
     std::string get_sensor_path(const std::string generic_name);
 };

@@ -46,12 +46,22 @@ struct CellStyle {
     CellAlign align = CellAlign::Default;
 };
 
+struct GraphStyle {
+    float width = 100.0f;
+    float height = 50.0f;
+    float min = 0.0f;
+    float max = 50.0f;
+    float line_width = 2.0f;
+    ImVec4 line_color = {0, 1, 0, 1};
+};
+
 struct TextCell {
     std::string text;
     std::string color;
     ImVec4 vec;
     std::string unit;
     std::vector<float> data;
+    GraphStyle graph_style;
     CellStyle style;
 };
 
@@ -74,12 +84,8 @@ struct FormatCell {
 
 struct GraphCell {
     MetricRef ref;
-    std::string graph;
-    int width = 0;
-    int height = 0;
-    int min = 0;
-    int max = 0;
-    uint32_t color;
+    GraphStyle graph_style;
+    std::string color = "00FF00FF";
     CellStyle style;
 };
 

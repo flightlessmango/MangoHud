@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -9,6 +10,13 @@ struct gpu_metrics_process_t {
     int     load;
     float   vram_used;
     float   gtt_used;
+};
+
+enum GpuOptionalReading : unsigned {
+    GPU_MEMORY_TEMP = 1u,
+    GPU_JUNCTION_TEMP = 2u,
+    GPU_FAN_SPEED = 4u,
+    GPU_OPTIONAL_ALL = GPU_MEMORY_TEMP | GPU_JUNCTION_TEMP | GPU_FAN_SPEED,
 };
 
 struct gpu_metrics_system_t {
@@ -40,6 +48,7 @@ struct gpu_metrics_system_t {
 
     int     fan_speed;
     bool    fan_rpm;
+    unsigned optional_readings;
 };
 
 constexpr std::chrono::milliseconds gpu_metrics_update_period{500};
@@ -73,9 +82,9 @@ inline gpu_metrics_system_t average_system_metrics(const SystemMetricsBuffer& me
     MAX(gtt_used);
     AVERAGE(memory_total, float);
     AVERAGE(memory_clock, int);
-    AVERAGE(memory_temp, int);
+
     AVERAGE(temperature, int);
-    AVERAGE(junction_temperature, int);
+
     AVERAGE(core_clock, int);
     AVERAGE(voltage, int);
     AVERAGE(power_usage, float);
@@ -87,7 +96,25 @@ inline gpu_metrics_system_t average_system_metrics(const SystemMetricsBuffer& me
     MAX(is_current_throttled);
     MAX(is_temp_throttled);
     MAX(is_other_throttled);
-    MAX(fan_speed);
+    auto optional = [&](unsigned bit, int gpu_metrics_system_t::*field, bool peak) {
+        long long value = 0;
+        size_t count = 0;
+        for (size_t s = 0; s < samples; ++s) {
+            if (!(metrics_buffer[s].optional_readings & bit))
+                continue;
+            const auto v = metrics_buffer[s].*field;
+            value = peak ? (count ? std::max(value, static_cast<long long>(v)) : v)
+                         : value + v;
+            ++count;
+        }
+        if (count) {
+            metrics.optional_readings |= bit;
+            metrics.*field = static_cast<int>(peak ? value : value / static_cast<long long>(count));
+        }
+    };
+    optional(GPU_MEMORY_TEMP, &gpu_metrics_system_t::memory_temp, false);
+    optional(GPU_JUNCTION_TEMP, &gpu_metrics_system_t::junction_temperature, false);
+    optional(GPU_FAN_SPEED, &gpu_metrics_system_t::fan_speed, true);
     MAX(fan_rpm);
 
     return metrics;

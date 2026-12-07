@@ -93,7 +93,7 @@ static MeasuredCell measure_cell(const Cell& cell, int column, int cols, const h
     if (const auto* text = std::get_if<TextCell>(&cell)) {
         measured.has_content |= !text->text.empty() || !text->data.empty();
         if (!text->data.empty())
-            measured.minimum = {100.0f, 50.0f};
+            measured.minimum = {text->graph_style.width, text->graph_style.height};
         else {
             auto* font = face;
             const auto reference = font_bounds(font, size);

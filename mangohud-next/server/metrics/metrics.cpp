@@ -1,4 +1,7 @@
 #include "metrics.h"
+#include "sensor_catalog.h"
+#include "frame_benchmark.h"
+#include <map>
 #include "memory.hpp"
 #include <variant>
 #include <string_view>
@@ -127,7 +130,17 @@ void Metrics::add_client_pid(pid_t pid) {
 }
 
 void Metrics::update() {
+    int prior_reset_token = 0;
     while (!stop.load()) {
+        const auto reset_token = cfg->get<int>("statistics_reset_token");
+        if (reset_token != prior_reset_token) {
+            hardware_sensors::reset_stats();
+            prior_reset_token = reset_token;
+        }
+        hardware_sensors::set_paused(cfg->get<bool>("sensor_stats_paused"));
+        hardware_sensors::update(cfg->get<std::vector<std::string>>("sensors"),
+                                 cfg->get<bool>("sensor_diagnostics"),
+                                 cfg->get<int>("sensor_avg_window_ms"));
         MetricTable new_metrics;
         std::unordered_map<pid_t, MetricTable> new_gpu_metrics;
         const auto clients = snapshot(ipc.clients, ipc.clients_mtx);
@@ -145,14 +158,17 @@ void Metrics::update() {
             new_metrics[gpu_index]["GTT_USED"] = {gpu_metrics.gtt_used, "GiB"};
             new_metrics[gpu_index]["VRAM_TOTAL"] = {gpu_metrics.memory_total, "GiB"};
             new_metrics[gpu_index]["VRAM_CLOCK"] = {gpu_metrics.memory_clock, "MHz"};
-            new_metrics[gpu_index]["VRAM_TEMP"] = {gpu_metrics.memory_temp, "°C"};
+            if (gpu_metrics.optional_readings & GPU_MEMORY_TEMP)
+                new_metrics[gpu_index]["VRAM_TEMP"] = {gpu_metrics.memory_temp, "°C"};
             new_metrics[gpu_index]["TEMP"] = {gpu_metrics.temperature, "°C"};
-            new_metrics[gpu_index]["JUNCTION_TEMP"] = {gpu_metrics.junction_temperature, "°C"};
+            if (gpu_metrics.optional_readings & GPU_JUNCTION_TEMP)
+                new_metrics[gpu_index]["JUNCTION_TEMP"] = {gpu_metrics.junction_temperature, "°C"};
             new_metrics[gpu_index]["CORE_CLOCK"] = {gpu_metrics.core_clock, "MHz"};
             new_metrics[gpu_index]["VOLTAGE"] = {gpu_metrics.voltage, "mV"};
             new_metrics[gpu_index]["POWER"] = {(int)gpu_metrics.power_usage, "W"};
             new_metrics[gpu_index]["POWER_LIMIT"] = {(int)gpu_metrics.power_limit, "W"};
-            new_metrics[gpu_index]["FAN_SPEED"] = {gpu_metrics.fan_speed, gpu_metrics.fan_rpm ? "RPM" : "%"};
+            if (gpu_metrics.optional_readings & GPU_FAN_SPEED)
+                new_metrics[gpu_index]["FAN_SPEED"] = {gpu_metrics.fan_speed, gpu_metrics.fan_rpm ? "RPM" : "%"};
 
             for (const auto& client : clients) {
                 const auto process = gpu->get_process_metrics(client->pid);
@@ -206,7 +222,21 @@ void Metrics::update() {
 }
 
 void Metrics::update_client() {
+    struct ClientBenchmark {
+        FrameBenchmark data;
+        bool needs_baseline = true;
+    };
+    std::map<std::weak_ptr<Client>, ClientBenchmark, std::owner_less<>> benchmarks;
+    int prior_reset_token = 0;
     while (!stop.load()) {
+        const bool benchmark_enabled = cfg->get<bool>("benchmark");
+        const bool benchmark_paused = cfg->get<bool>("benchmark_paused");
+        const auto reset_token = cfg->get<int>("statistics_reset_token");
+        if (reset_token != prior_reset_token || !benchmark_enabled) {
+            benchmarks.clear();
+            prior_reset_token = reset_token;
+        }
+        std::erase_if(benchmarks, [](const auto& entry) { return entry.first.expired(); });
         MetricTable new_metrics;
         std::vector<std::shared_ptr<Client>> clients;
         {
@@ -258,6 +288,41 @@ void Metrics::update_client() {
             metrics["APP_FRAMETIMES"] = {app_stats.frametimes_copy()};
             metrics["HUD_FRAMETIMES"] = {hud_stats.frametimes_copy()};
             metrics["FRAME_COUNT"] = {frame_stats.frame_count()};
+            if (benchmark_enabled) {
+                auto& bench = benchmarks[std::weak_ptr<Client>(client)];
+                {
+                    std::lock_guard frame_lock(frame_stats.m);
+                    if (benchmark_paused || bench.needs_baseline) {
+                        if (!frame_stats.samples.empty()) {
+                            const auto& newest = frame_stats.samples.back();
+                            bench.data.baseline(newest.seq, newest.t_ns);
+                        }
+                        bench.needs_baseline = benchmark_paused;
+                    } else {
+                        for (const auto& frame : frame_stats.samples) {
+                            if (!bench.data.already_seen(frame.seq, frame.t_ns))
+                                bench.data.observe(frame.seq, frame.t_ns);
+                        }
+                    }
+                }
+                const auto& summary = bench.data.snapshot();
+                metrics["BENCHMARK_PAUSED"] = {std::string(benchmark_paused ? "true" : "false")};
+                metrics["BENCHMARK_FRAMES"] = {summary.count};
+                metrics["BENCHMARK_DURATION"] = {static_cast<float>(summary.total_ms / 1000), "s"};
+                if (summary.count > 0) {
+                    const auto mean = summary.total_ms / summary.count;
+                    metrics["BENCHMARK_FPS_AVG"] = {static_cast<float>(1000 / mean), "FPS"};
+                    metrics["BENCHMARK_FPS_MIN"] = {static_cast<float>(1000 / summary.max_ms), "FPS"};
+                    metrics["BENCHMARK_FPS_MAX"] = {static_cast<float>(1000 / summary.min_ms), "FPS"};
+                    metrics["BENCHMARK_FT_AVG"] = {static_cast<float>(mean), "ms"};
+                    metrics["BENCHMARK_FT_MIN"] = {static_cast<float>(summary.min_ms), "ms"};
+                    metrics["BENCHMARK_FT_MAX"] = {static_cast<float>(summary.max_ms), "ms"};
+                    if (summary.low_1)
+                        metrics["BENCHMARK_FPS_LOW_1"] = {static_cast<float>(*summary.low_1), "FPS"};
+                    if (summary.low_01)
+                        metrics["BENCHMARK_FPS_LOW_01"] = {static_cast<float>(*summary.low_01), "FPS"};
+                }
+            }
         }
 
         {
@@ -353,6 +418,38 @@ Metric Metrics::get(const char* a, const char* b, const pid_t pid = 0)
     Metric null_out;
     if (!a || !b) {
         SPDLOG_ERROR("Metric query with null key a={} b={}", (const void*)a, (const void*)b);
+        return null_out;
+    }
+
+    const std::string_view group(a);
+    if (group == "SENSOR" || group.starts_with("SENSOR_")) {
+        using namespace hardware_sensors;
+        if (group == "SENSOR_HISTORY") {
+            const auto samples = history(b);
+            if (!samples.empty())
+                return {std::vector<float>(samples.begin(), samples.end())};
+            return null_out;
+        }
+        const auto entry = hardware_sensors::get(b);
+        if (!entry)
+            return group == "SENSOR_STATUS" ? Metric{std::string("UNAVAILABLE")} : null_out;
+        const auto& [sensor, sample] = *entry;
+        if (group == "SENSOR_LABEL")
+            return {sensor.label};
+        if (group == "SENSOR_STATUS")
+            return {std::string(status_code(sample.status))};
+        std::optional<double> value;
+        if (group == "SENSOR" && sample.status == SampleStatus::valid)
+            value = sample.value;
+        else if (group == "SENSOR_MIN")
+            value = sample.minimum;
+        else if (group == "SENSOR_MAX")
+            value = sample.maximum;
+        else if (group == "SENSOR_AVG")
+            value = sample.average;
+        if (value && std::isfinite(*value) &&
+            std::abs(*value) <= std::numeric_limits<float>::max())
+            return {static_cast<float>(*value), sensor.unit};
         return null_out;
     }
 
@@ -539,8 +636,9 @@ void Metrics::assign_values(hudTable* t, pid_t pid, hudTable* render_table) {
 
             if (std::holds_alternative<GraphCell>(c)) {
                 auto& gc = std::get<GraphCell>(c);
-                std::vector<float> data;
                 out.style = gc.style;
+                out.graph_style = gc.graph_style;
+                out.graph_style.line_color = color.get(gc.color);
                 Metric metric = get(gc.ref.a.c_str(), gc.ref.b.c_str(), pid);
                 if (metric.val && std::holds_alternative<std::vector<float>>(*metric.val))
                     out.data = std::get<std::vector<float>>(*metric.val);

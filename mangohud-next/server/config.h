@@ -184,6 +184,13 @@ private:
         {"no_display", Spec{Bool, false}},
         {"output", Spec{String, std::string("app")}},
         {"remember_focus", Spec{Bool, false}},
+        {"sensors", Spec{StringList, std::vector<std::string>{}}},
+        {"sensor_diagnostics", Spec{Bool, false}},
+        {"sensor_stats_paused", Spec{Bool, false}},
+        {"sensor_avg_window_ms", Spec{Int, 0}},
+        {"benchmark", Spec{Bool, false}},
+        {"benchmark_paused", Spec{Bool, false}},
+        {"statistics_reset_token", Spec{Int, 0}},
     };
 
     static std::optional<Value> to_value(const Spec& spec, const YAML::Node& n)

@@ -27,7 +27,8 @@ static void draw_text(const HudText& run, ImVec2 origin) {
 static void draw_graph(const TextCell& cell, const ImRect& content, ImVec2 origin) {
     ImGui::SetCursorScreenPos(origin + content.Min);
     ImGui::PushID(&cell);
-    const ImVec2 size{content.GetWidth(), std::min(content.GetHeight(), 50.0f)};
+    const auto& graph = cell.graph_style;
+    const ImVec2 size{content.GetWidth(), std::min(content.GetHeight(), graph.height)};
     if (size.x > 0.0f && size.y > 0.0f) {
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0, 0});
         if (ImGui::BeginChild("graph", size, false,
@@ -40,11 +41,15 @@ static void draw_graph(const TextCell& cell, const ImRect& content, ImVec2 origi
                                   ImPlotFlags_CanvasOnly | ImPlotFlags_NoInputs)) {
                 ImPlot::SetupAxes(nullptr, nullptr, ImPlotAxisFlags_NoDecorations,
                                   ImPlotAxisFlags_NoDecorations);
+                auto plot_range = graph;
                 ImPlot::SetupAxisScale(
-                    ImAxis_Y1, [](double v, void*) { return std::min(v, 49.9); },
-                    [](double v, void*) { return v; });
-                ImPlot::SetupAxesLimits(0, 200, 0, 50, ImGuiCond_Always);
-                ImPlot::SetNextLineStyle({0, 1, 0, 1}, 2);
+                    ImAxis_Y1, [](double v, void* context) {
+                        const auto& style = *static_cast<const GraphStyle*>(context);
+                        return std::min(v, std::nextafter(static_cast<double>(style.max),
+                                                         static_cast<double>(style.min)));
+                    }, [](double v, void*) { return v; }, &plot_range);
+                ImPlot::SetupAxesLimits(0, 200, graph.min, graph.max, ImGuiCond_Always);
+                ImPlot::SetNextLineStyle(graph.line_color, graph.line_width);
                 ImPlot::PlotLine("frametime", cell.data.data(), cell.data.size());
                 ImPlot::EndPlot();
             }
