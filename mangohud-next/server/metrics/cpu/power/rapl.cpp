@@ -54,17 +54,24 @@ void RAPL::pre_poll_overrides() {
 }
 
 float RAPL::get_power_usage() {
-    return get_power(hwmon.get_sensor_value("energy"), package_counter);
+    if (!hwmon.has_sample("energy")) {
+        package_valid = false;
+        return 0.f;
+    }
+    return get_power(hwmon.get_sensor_value("energy"), package_counter, package_valid);
 }
 
 float RAPL::get_uncore_power_usage() {
-    if (!uncore.is_open("energy"))
+    if (!uncore.is_open("energy") || !uncore.has_sample("energy")) {
+        uncore_valid = false;
         return 0.f;
+    }
 
-    return get_power(uncore.get_sensor_value("energy"), uncore_counter);
+    return get_power(uncore.get_sensor_value("energy"), uncore_counter, uncore_valid);
 }
 
-float RAPL::get_power(uint64_t total_usage, Counter& counter) {
+float RAPL::get_power(uint64_t total_usage, Counter& counter, bool& valid_out) {
+    valid_out = false;
     const auto previous = counter.previous;
     counter.previous = total_usage;
     if (!counter.primed) {
@@ -84,5 +91,6 @@ float RAPL::get_power(uint64_t total_usage, Counter& counter) {
     if (elapsed_us <= 0)
         return 0.f;
 
+    valid_out = true;
     return static_cast<float>(delta / elapsed_us);
 }

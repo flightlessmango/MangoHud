@@ -1,5 +1,6 @@
 #pragma once
 #include <algorithm>
+#include <cmath>
 #include "../render/colors.h"
 #include <cstdint>
 #include <chrono>
@@ -68,9 +69,11 @@ public:
                 dropped += (dseq - 1);
 
             double ft_ms = (double)dt_ns / (double)dseq / 1e6;
-            frametimes.push_back(ft_ms);
-            if (frametimes.size() > FT_MAX)
-                frametimes.erase(frametimes.begin());
+            if (std::isfinite(ft_ms) && ft_ms >= 0.0) {
+                frametimes.push_back(static_cast<float>(ft_ms));
+                if (frametimes.size() > FT_MAX)
+                    frametimes.erase(frametimes.begin());
+            }
         } else {
             have_prev = true;
         }
@@ -139,18 +142,27 @@ private:
         uint64_t dt   = b.t_ns - a.t_ns;
         if (dseq == 0 || dt == 0) return;
 
-        previous_fps = (float)(1e9 * (double)dseq / (double)dt);
+        const float fps = (float)(1e9 * (double)dseq / (double)dt);
+        if (!std::isfinite(fps)) return;
+        previous_fps = fps;
         float min = 0.0f, max = 0.0f;
+        bool has_minmax = false;
         for (size_t i = 1; i < samples.size(); ++i) {
             const auto& prev = samples[i - 1];
             const auto& current = samples[i];
+            if (current.seq <= prev.seq || current.t_ns <= prev.t_ns)
+                continue;
             const float ft_ms = (double)(current.t_ns - prev.t_ns) /
                                 (double)(current.seq - prev.seq) / 1e6;
-            if (i == 1 || ft_ms < min)
+            if (!std::isfinite(ft_ms))
+                continue;
+            if (!has_minmax || ft_ms < min)
                 min = ft_ms;
-            max = std::max(max, ft_ms);
+            max = has_minmax ? std::max(max, ft_ms) : ft_ms;
+            has_minmax = true;
         }
-        previous_minmax_frametime = {min, max};
+        if (has_minmax)
+            previous_minmax_frametime = {min, max};
         last_fps_update = b.t_ns;
     }
 };
@@ -218,6 +230,7 @@ private:
     sd_bus_slot* spdlog_slot = nullptr;
     sd_bus_slot* frame_slot = nullptr;
     sd_bus_slot* import_failed_slot = nullptr;
+    sd_bus_slot* hotkey_action_slot = nullptr;
     std::mutex work_mtx;
     std::queue<std::packaged_task<void()>> work_q;
     std::shared_ptr<spdlog::logger> logger;
@@ -237,6 +250,7 @@ private:
     static int spdlog_msg(sd_bus_message* m, void* userdata, sd_bus_error*);
     static int on_frame(sd_bus_message* m, void* userdata, sd_bus_error*);
     static int on_import_failed(sd_bus_message* m, void* userdata, sd_bus_error*);
+    static int on_hotkey_action(sd_bus_message* m, void* userdata, sd_bus_error*);
     static int on_bus_disconnected(sd_bus_message *m, void *userdata, sd_bus_error *ret_error);
     void process_work();
     template <class F>

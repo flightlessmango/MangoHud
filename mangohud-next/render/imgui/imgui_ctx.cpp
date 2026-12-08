@@ -27,7 +27,8 @@ static void draw_text(const HudText& run, ImVec2 origin) {
 static void draw_graph(const TextCell& cell, const ImRect& content, ImVec2 origin) {
     ImGui::SetCursorScreenPos(origin + content.Min);
     ImGui::PushID(&cell);
-    const ImVec2 size{content.GetWidth(), std::min(content.GetHeight(), 50.0f)};
+    const auto& graph = cell.graph_style;
+    const ImVec2 size{content.GetWidth(), std::min(content.GetHeight(), graph.height)};
     if (size.x > 0.0f && size.y > 0.0f) {
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0, 0});
         if (ImGui::BeginChild("graph", size, false,
@@ -40,11 +41,15 @@ static void draw_graph(const TextCell& cell, const ImRect& content, ImVec2 origi
                                   ImPlotFlags_CanvasOnly | ImPlotFlags_NoInputs)) {
                 ImPlot::SetupAxes(nullptr, nullptr, ImPlotAxisFlags_NoDecorations,
                                   ImPlotAxisFlags_NoDecorations);
+                auto plot_range = graph;
                 ImPlot::SetupAxisScale(
-                    ImAxis_Y1, [](double v, void*) { return std::min(v, 49.9); },
-                    [](double v, void*) { return v; });
-                ImPlot::SetupAxesLimits(0, 200, 0, 50, ImGuiCond_Always);
-                ImPlot::SetNextLineStyle({0, 1, 0, 1}, 2);
+                    ImAxis_Y1, [](double v, void* context) {
+                        const auto& style = *static_cast<const GraphStyle*>(context);
+                        return std::min(v, std::nextafter(static_cast<double>(style.max),
+                                                         static_cast<double>(style.min)));
+                    }, [](double v, void*) { return v; }, &plot_range);
+                ImPlot::SetupAxesLimits(0, 200, graph.min, graph.max, ImGuiCond_Always);
+                ImPlot::SetNextLineStyle(graph.line_color, graph.line_width);
                 ImPlot::PlotLine("frametime", cell.data.data(), cell.data.size());
                 ImPlot::EndPlot();
             }
@@ -62,17 +67,19 @@ static void draw_content(const HudLayout& layout, ImVec2 origin) {
     for (const auto& row : layout.rows)
         for (const auto& cell : row.cells) {
             if (const auto* progress = std::get_if<ProgressCell>(cell.cell)) {
-                auto bar = cell.progress;
-                bar.Translate(origin);
-                const float range = progress->max_value - progress->min_value;
-                const float fraction =
-                    range == 0.0f
-                        ? 0.0f
-                        : std::clamp((progress->value - progress->min_value) / range, 0.0f, 1.0f);
-                bar.Max.x = bar.Min.x + bar.GetWidth() * fraction;
-                if (bar.GetWidth() > 0.0f && bar.GetHeight() > 0.0f)
-                    draw.AddRectFilled(bar.Min, bar.Max,
-                                       ImGui::ColorConvertFloat4ToU32(progress->vec));
+                if (progress->has_value) {
+                    auto bar = cell.progress;
+                    bar.Translate(origin);
+                    const float range = progress->max_value - progress->min_value;
+                    const float fraction =
+                        range == 0.0f
+                            ? 0.0f
+                            : std::clamp((progress->value - progress->min_value) / range, 0.0f, 1.0f);
+                    bar.Max.x = bar.Min.x + bar.GetWidth() * fraction;
+                    if (bar.GetWidth() > 0.0f && bar.GetHeight() > 0.0f)
+                        draw.AddRectFilled(bar.Min, bar.Max,
+                                           ImGui::ColorConvertFloat4ToU32(progress->vec));
+                }
             }
             for (const auto& run : cell.text)
                 draw_text(run, origin);
@@ -205,10 +212,22 @@ bool ImGuiCtx::draw(uint32_t w, uint32_t h, Resolution& size, BufferSet* buf, Ba
 
     std::vector<HudWindow> windows;
     std::string font_path;
+    bool use_position_preset = false;
+    HudPosition position_preset = HudPosition::TopLeft;
+    float offset_x = 0.0f;
+    float offset_y = 0.0f;
+    float margin_x = 10.0f;
+    float margin_y = 10.0f;
     {
         std::lock_guard lock(hud_m);
         windows = hud->windows;
         font_path = hud->font;
+        use_position_preset = hud->use_position_preset;
+        position_preset = hud->position_preset;
+        offset_x = hud->offset_x;
+        offset_y = hud->offset_y;
+        margin_x = hud->margin_x;
+        margin_y = hud->margin_y;
     }
     ImGui::SetCurrentContext(imgui);
     ImPlot::SetCurrentContext(implot);
@@ -223,14 +242,120 @@ bool ImGuiCtx::draw(uint32_t w, uint32_t h, Resolution& size, BufferSet* buf, Ba
         ImGui_ImplVulkan_NewFrame();
     ImGui::NewFrame();
 
+    struct WindowDrawInfo {
+        HudLayout layout;
+        uint32_t width = 0;
+        uint32_t height = 0;
+    };
+    std::vector<WindowDrawInfo> draw_infos(windows.size());
+    for (std::size_t i = 0; i < windows.size(); i++) {
+        draw_infos[i].layout = layout_hud(windows[i].table, *fonts, font_path);
+        font_extent = ImMax(font_extent, draw_infos[i].layout.font_extent);
+        draw_infos[i].width = std::ceil(draw_infos[i].layout.size.x);
+        draw_infos[i].height = std::ceil(draw_infos[i].layout.size.y);
+    }
+
+    if (use_position_preset && windows.size() == 2) {
+        const float Mx = margin_x > 0.0f ? margin_x : 10.0f;
+        const float My = margin_y > 0.0f ? margin_y : 10.0f;
+        const float ox = offset_x;
+        const float oy = offset_y;
+        constexpr float G = 12.0f;
+        const float fw = static_cast<float>(w);
+        const float fh = static_cast<float>(h);
+        const float Bw = static_cast<float>(draw_infos[0].width);
+        const float Bh = static_cast<float>(draw_infos[0].height);
+        const float Aw = static_cast<float>(draw_infos[1].width);
+        const float Ah = static_cast<float>(draw_infos[1].height);
+
+        float Ax = Mx + ox, Ay = My + oy;
+        float Bx = Mx + ox, By = My + oy;
+
+        switch (position_preset) {
+        case HudPosition::TopLeft:
+        case HudPosition::TopCenter:
+            Ax = Mx + ox;
+            Ay = My + oy;
+            Bx = Ax + Aw + G;
+            By = My + oy;
+            break;
+        case HudPosition::TopRight:
+            Ax = std::max(Mx, fw - Mx - Aw + ox);
+            Ay = My + oy;
+            Bx = std::max(Mx, Ax - G - Bw);
+            By = My + oy;
+            break;
+        case HudPosition::BottomLeft:
+        case HudPosition::BottomCenter:
+            Ax = Mx + ox;
+            Ay = std::max(My, fh - My - Ah + oy);
+            Bx = Ax + Aw + G;
+            By = std::max(My, fh - My - Bh + oy);
+            break;
+        case HudPosition::BottomRight:
+            Ax = std::max(Mx, fw - Mx - Aw + ox);
+            Ay = std::max(My, fh - My - Ah + oy);
+            Bx = std::max(Mx, Ax - G - Bw);
+            By = std::max(My, fh - My - Bh + oy);
+            break;
+        case HudPosition::MiddleLeft:
+            Ax = Mx + ox;
+            Ay = std::max(My, (fh - Ah) * 0.5f + oy);
+            Bx = Ax + Aw + G;
+            By = std::max(My, (fh - Bh) * 0.5f + oy);
+            break;
+        case HudPosition::MiddleRight:
+            Ax = std::max(Mx, fw - Mx - Aw + ox);
+            Ay = std::max(My, (fh - Ah) * 0.5f + oy);
+            Bx = std::max(Mx, Ax - G - Bw);
+            By = std::max(My, (fh - Bh) * 0.5f + oy);
+            break;
+        case HudPosition::Count:
+            break;
+        }
+        windows[1].position = {Ax, Ay};
+        windows[0].position = {Bx, By};
+    } else if (use_position_preset && windows.size() == 1) {
+        const float Mx = margin_x > 0.0f ? margin_x : 10.0f;
+        const float My = margin_y > 0.0f ? margin_y : 10.0f;
+        const float ox = offset_x;
+        const float oy = offset_y;
+        float px = Mx + ox;
+        float py = My + oy;
+        const float fw = static_cast<float>(w);
+        const float fh = static_cast<float>(h);
+        const float fww = static_cast<float>(draw_infos[0].width);
+        const float fwh = static_cast<float>(draw_infos[0].height);
+        switch (position_preset) {
+        case HudPosition::TopLeft:
+            px = Mx + ox; py = My + oy; break;
+        case HudPosition::TopCenter:
+            px = std::max(Mx, (fw - fww) * 0.5f + ox); py = My + oy; break;
+        case HudPosition::TopRight:
+            px = std::max(Mx, fw - fww - Mx + ox); py = My + oy; break;
+        case HudPosition::MiddleLeft:
+            px = Mx + ox; py = std::max(My, (fh - fwh) * 0.5f + oy); break;
+        case HudPosition::MiddleRight:
+            px = std::max(Mx, fw - fww - Mx + ox); py = std::max(My, (fh - fwh) * 0.5f + oy); break;
+        case HudPosition::BottomLeft:
+            px = Mx + ox; py = std::max(My, fh - fwh - My + oy); break;
+        case HudPosition::BottomCenter:
+            px = std::max(Mx, (fw - fww) * 0.5f + ox); py = std::max(My, fh - fwh - My + oy); break;
+        case HudPosition::BottomRight:
+            px = std::max(Mx, fw - fww - Mx + ox); py = std::max(My, fh - fwh - My + oy); break;
+        case HudPosition::Count:
+            break;
+        }
+        windows[0].position = {px, py};
+    }
+
     float max_x = 0.0f;
     float max_y = 0.0f;
     for (std::size_t i = 0; i < windows.size(); i++) {
         HudWindow& window = windows[i];
-        const auto layout = layout_hud(window.table, *fonts, font_path);
-        font_extent = ImMax(font_extent, layout.font_extent);
-        const uint32_t window_w = std::ceil(layout.size.x);
-        const uint32_t window_h = std::ceil(layout.size.y);
+        const auto& layout = draw_infos[i].layout;
+        const uint32_t window_w = draw_infos[i].width;
+        const uint32_t window_h = draw_infos[i].height;
         const std::string name = "HUD##" + std::to_string(i);
         ImGui::SetNextWindowSize({float(window_w), float(window_h)});
         ImGui::SetNextWindowPos(window.position, ImGuiCond_Always);

@@ -93,15 +93,27 @@ static MeasuredCell measure_cell(const Cell& cell, int column, int cols, const h
     if (const auto* text = std::get_if<TextCell>(&cell)) {
         measured.has_content |= !text->text.empty() || !text->data.empty();
         if (!text->data.empty())
-            measured.minimum = {100.0f, 50.0f};
+            measured.minimum = {text->graph_style.width, text->graph_style.height};
         else {
             auto* font = face;
             const auto reference = font_bounds(font, size);
             const auto value = text_bounds(text->text, font, size);
+            const std::size_t line_count = 1u + static_cast<std::size_t>(
+                std::count(text->text.begin(), text->text.end(), '\n'));
+            const float multi_line_height =
+                static_cast<float>(line_count > 0 ? line_count - 1 : 0) * size +
+                reference.GetHeight();
+            const float text_height =
+                std::max(multi_line_height, value.GetHeight()) + outline_space * 2.0f;
+            const float left_snap_margin =
+                (style.align == CellAlign::Left ||
+                 (style.align == CellAlign::Default && column == 0))
+                    ? 1.0f
+                    : 0.0f;
             measured.value_width =
-                text->text.empty() ? 0.0f : value.GetWidth() + outline_space * 2.0f;
-            measured.text_size = {measured.value_width,
-                                  reference.GetHeight() + outline_space * 2.0f};
+                text->text.empty() ? 0.0f
+                                   : value.GetWidth() + outline_space * 2.0f + left_snap_margin;
+            measured.text_size = {measured.value_width, text_height};
             auto& runs = measured.layout.text;
             runs.push_back({text->text,
                             font,
@@ -118,7 +130,7 @@ static MeasuredCell measure_cell(const Cell& cell, int column, int cols, const h
                                         runs[0].pos.y + glyph_bounds(text->text, font, size).Min.y -
                                             unit_reference.Min.y);
                 runs.push_back({text->unit, unit_font, unit_size, pos, text->vec});
-                measured.text_size.x = pos.x + unit.Max.x + outline_space;
+                measured.text_size.x = pos.x + unit.Max.x + outline_space + left_snap_margin;
                 measured.text_size.y =
                     std::max(measured.text_size.y, pos.y + unit_reference.Max.y + outline_space);
             }
@@ -130,7 +142,7 @@ static MeasuredCell measure_cell(const Cell& cell, int column, int cols, const h
             const bool reserve_value = style.value_reserve_override ||
                                        (!reserve_overrides[column + measured.span - 1] &&
                                         (!text->unit.empty() || (column > 0 && measured.numeric)));
-            const int reserve = std::max(reserve_value ? style.value_reserve : 0, style.truncate);
+            const int reserve = reserve_value ? style.value_reserve : 0;
             if (reserve > 0)
                 measured.value_width = std::max(measured.value_width,
                                                advance("0", font, size) * reserve +
@@ -324,7 +336,12 @@ HudLayout layout_hud(const hudTable& table, Font& fonts, std::string_view inheri
                     minimum = std::max(minimum,
                                        cell.value_width + (unit > 0.0f ? unit_gap + unit : 0.0f));
                 const float required = minimum + cell.padding * 2.0f + cell.left + cell.right;
-                widths[cell.column + span - 1] += std::max(0.0f, required - available);
+                const float extra = std::max(0.0f, required - available);
+                if (extra > 0.0f) {
+                    const float per_col = extra / static_cast<float>(span);
+                    for (int c = cell.column; c < cell.column + span; c++)
+                        widths[c] += per_col;
+                }
             }
     std::vector<float> x(cols + 1, 0.0f);
     for (int c = 0; c < cols; c++)

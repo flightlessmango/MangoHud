@@ -593,25 +593,56 @@ void OverlayGL::draw() {
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, c->cache_tex);
     (framebuffer_encodes_srgb(s.saved.fbo) ? glEnable : glDisable)(GL_FRAMEBUFFER_SRGB);
-    unsigned drawW = std::min((unsigned)c->cache_w, (unsigned)surfW);
-    unsigned drawH = std::min((unsigned)c->cache_h, (unsigned)surfH);
+    const unsigned cacheW = static_cast<unsigned>(std::max(1, c->cache_w));
+    const unsigned cacheH = static_cast<unsigned>(std::max(1, c->cache_h));
+    const unsigned drawW = std::min(cacheW, static_cast<unsigned>(surfW));
+    const unsigned drawH = std::min(cacheH, static_cast<unsigned>(surfH));
+    const float maxDstX = std::max(0.0f, static_cast<float>(surfW) - static_cast<float>(drawW));
+    const float maxDstY = std::max(0.0f, static_cast<float>(surfH) - static_cast<float>(drawH));
+    const float maxSrcX = std::max(0.0f, static_cast<float>(cacheW) - static_cast<float>(drawW));
+    const float maxSrcY = std::max(0.0f, static_cast<float>(cacheH) - static_cast<float>(drawH));
 
-    float ndcW = 2.0f * (float)drawW / (float)surfW;
-    float ndcH = 2.0f * (float)drawH / (float)surfH;
+    float dstX = 0.0f, dstY = 0.0f;
+    float srcX = 0.0f, srcY = 0.0f;
+    switch (ipc->hud_position()) {
+    case HudPosition::TopLeft:
+        break;
+    case HudPosition::TopCenter:
+        dstX = maxDstX * 0.5f; srcX = maxSrcX * 0.5f; break;
+    case HudPosition::TopRight:
+        dstX = maxDstX; srcX = maxSrcX; break;
+    case HudPosition::MiddleLeft:
+        dstY = maxDstY * 0.5f; srcY = maxSrcY * 0.5f; break;
+    case HudPosition::MiddleRight:
+        dstX = maxDstX; dstY = maxDstY * 0.5f;
+        srcX = maxSrcX; srcY = maxSrcY * 0.5f; break;
+    case HudPosition::BottomLeft:
+        dstY = maxDstY; srcY = maxSrcY; break;
+    case HudPosition::BottomCenter:
+        dstX = maxDstX * 0.5f; dstY = maxDstY;
+        srcX = maxSrcX * 0.5f; srcY = maxSrcY; break;
+    case HudPosition::BottomRight:
+        dstX = maxDstX; dstY = maxDstY;
+        srcX = maxSrcX; srcY = maxSrcY; break;
+    case HudPosition::Count:
+        break;
+    }
 
-    float l = -1.0f;
-    float r = -1.0f + ndcW;
-    float t =  1.0f;
-    float b =  1.0f - ndcH;
+    const float l = -1.0f + 2.0f * dstX / static_cast<float>(surfW);
+    const float r = -1.0f + 2.0f * (dstX + static_cast<float>(drawW)) / static_cast<float>(surfW);
+    const float t =  1.0f - 2.0f * dstY / static_cast<float>(surfH);
+    const float b =  1.0f - 2.0f * (dstY + static_cast<float>(drawH)) / static_cast<float>(surfH);
 
-    float uMax = (c->cache_w > 0) ? ((float)drawW / (float)c->cache_w) : 1.0f;
-    float vMax = (c->cache_h > 0) ? ((float)drawH / (float)c->cache_h) : 1.0f;
+    const float uMin = srcX / static_cast<float>(cacheW);
+    const float uMax = (srcX + static_cast<float>(drawW)) / static_cast<float>(cacheW);
+    const float vTop = 1.0f - srcY / static_cast<float>(cacheH);
+    const float vBot = 1.0f - (srcY + static_cast<float>(drawH)) / static_cast<float>(cacheH);
 
     float overlay_verts[] = {
-        l, b, 0.0f, 0.0f,
-        r, b, uMax, 0.0f,
-        l, t, 0.0f, vMax,
-        r, t, uMax, vMax,
+        l, b, uMin, vBot,
+        r, b, uMax, vBot,
+        l, t, uMin, vTop,
+        r, t, uMax, vTop,
     };
 
     glBindVertexArray(c->vao);

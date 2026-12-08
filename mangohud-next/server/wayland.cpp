@@ -495,6 +495,34 @@ void Wayland::present()
         buffer->slot.busy.store(true, std::memory_order_release);
     }
 
+    uint32_t desired_anchor = ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT;
+    if (ipc && ipc->server && ipc->server->config) {
+        switch (ipc->server->config->configured_hud_position().value_or(HudPosition::TopLeft)) {
+        case HudPosition::TopLeft:
+            desired_anchor = ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT; break;
+        case HudPosition::TopCenter:
+            desired_anchor = ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP; break;
+        case HudPosition::TopRight:
+            desired_anchor = ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT; break;
+        case HudPosition::MiddleLeft:
+            desired_anchor = ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT; break;
+        case HudPosition::MiddleRight:
+            desired_anchor = ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT; break;
+        case HudPosition::BottomLeft:
+            desired_anchor = ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT; break;
+        case HudPosition::BottomCenter:
+            desired_anchor = ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM; break;
+        case HudPosition::BottomRight:
+            desired_anchor = ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT; break;
+        case HudPosition::Count:
+            break;
+        }
+    }
+    if (desired_anchor != current_anchor) {
+        zwlr_layer_surface_v1_set_anchor(layer_surface, desired_anchor);
+        current_anchor = desired_anchor;
+    }
+
     uint32_t width = buffer->resources->width;
     uint32_t height = buffer->resources->height;
     if (viewport) {

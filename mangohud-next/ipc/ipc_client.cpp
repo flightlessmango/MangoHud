@@ -10,6 +10,7 @@
 #include <sys/ioctl.h>
 #include <ranges>
 #include "file_utils.h"
+#include "process_filter.h"
 
 IPCClient::IPCClient(Backend api_) : api(api_){
     auto console = std::make_shared<spdlog::sinks::stderr_color_sink_mt>();
@@ -60,20 +61,73 @@ int IPCClient::on_config(sd_bus_message* m, void* userdata, sd_bus_error*) {
     double fps_limit = 0;
     int layer_output = 0;
     int inject_output = 0;
-    int r = sd_bus_message_read(m, "dbb", &fps_limit, &layer_output, &inject_output);
+    uint32_t hud_pos = 0;
+    int r = sd_bus_message_read(m, "dbbu", &fps_limit, &layer_output, &inject_output, &hud_pos);
     if (r <= 0) {
         SPDLOG_ERROR("config parse: {} ({})", r, strerror(-r));
         return 0;
     }
 
+    std::vector<std::pair<std::string, std::string>> bindings;
+    r = sd_bus_message_enter_container(m, 'a', "(ss)");
+    if (r >= 0) {
+        for (;;) {
+            const char* action = nullptr;
+            const char* spec = nullptr;
+            r = sd_bus_message_read(m, "(ss)", &action, &spec);
+            if (r <= 0)
+                break;
+            if (action && spec)
+                bindings.emplace_back(action, spec);
+        }
+        sd_bus_message_exit_container(m);
+    }
+
     self->inject_output_.store(inject_output != 0, std::memory_order_release);
     self->layer_output_.store(layer_output != 0, std::memory_order_release);
+    if (hud_pos < static_cast<uint32_t>(HudPosition::Count))
+        self->hud_position_.store(hud_pos, std::memory_order_release);
     {
         std::lock_guard lock(self->m);
         self->fps_limit = fps_limit;
     }
+    {
+        std::lock_guard lock(self->hotkey_mtx);
+        self->hotkey_tracker_.set_bindings(bindings);
+        self->has_hotkeys_.store(self->hotkey_tracker_.has_bindings(), std::memory_order_release);
+    }
 
     return 0;
+}
+
+void IPCClient::clear_hotkeys_state() {
+    std::lock_guard lock(hotkey_mtx);
+    hotkey_tracker_.clear_pressed();
+}
+
+void IPCClient::update_hotkeys(const std::vector<uint32_t>& pressed_keysyms) {
+    if (!connected.load(std::memory_order_acquire) || !has_hotkeys_.load(std::memory_order_acquire))
+        return;
+
+    std::vector<mangohud_hotkeys::HotkeyAction> triggered;
+    {
+        std::lock_guard lock(hotkey_mtx);
+        triggered = hotkey_tracker_.update_pressed(pressed_keysyms);
+    }
+    for (const auto action : triggered) {
+        std::string name = mangohud_hotkeys::action_name(action);
+        if (name.empty())
+            continue;
+        post([this, name = std::move(name)] {
+            if (!bus)
+                return;
+            int r = sd_bus_emit_signal(bus, kObjPath, kIface, "hotkey_action", "s", name.c_str());
+            if (r < 0) {
+                SPDLOG_DEBUG("hotkey_action signal failed: {} ({})", r, strerror(-r));
+                bus_failed = true;
+            }
+        });
+    }
 }
 
 int IPCClient::on_incompatible(sd_bus_message* m, void* userdata, sd_bus_error*) {
@@ -752,9 +806,15 @@ int IPCClient::on_frame(sd_bus_message* m, void* userdata, sd_bus_error*) {
 bool IPCClient::should_disable()
 {
     static const bool disabled = [] {
-        auto name = get_wine_exe_name(true);
-        if (name.empty())
-            name = get_basename(get_exe_path());
+        const auto identity = mangohud_filter::collect_self_identity();
+        const auto local_opts = mangohud_filter::load_yaml_filter_options(
+            mangohud_filter::default_yaml_config_path());
+        const auto decision = mangohud_filter::evaluate_process_filter(identity, local_opts, true);
+        if (decision.disabled) {
+            SPDLOG_DEBUG("process '{}' ({}) disabled locally: {}",
+                         identity.proc_name, identity.host_exe, decision.reason);
+            return true;
+        }
         sd_bus* bus = nullptr;
         sd_bus_message* reply = nullptr;
         int excluded = 0;
@@ -765,7 +825,7 @@ bool IPCClient::should_disable()
         if (result >= 0)
             result = sd_bus_call_method(bus, kBusName, kObjPath, kIface,
                                        "preflight", nullptr, &reply,
-                                       "s", name.c_str());
+                                       "s", identity.proc_name.c_str());
         if (result >= 0)
             result = sd_bus_message_read(reply, "bt", &excluded, &server_hash);
         sd_bus_message_unref(reply);
@@ -781,9 +841,11 @@ bool IPCClient::should_disable()
                          uint64_t(MANGOHUD_IPC_ABI_HASH), server_hash);
             return true;
         }
-        if (excluded)
-            SPDLOG_DEBUG("process '{}' is blacklisted in MangoHud Next", name);
-        return excluded != 0;
+        if (excluded && !decision.allowlisted) {
+            SPDLOG_DEBUG("process '{}' is blacklisted in MangoHud Next", identity.proc_name);
+            return true;
+        }
+        return false;
     }();
     return disabled || is_incompatible();
 }

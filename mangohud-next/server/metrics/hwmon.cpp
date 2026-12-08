@@ -1,4 +1,6 @@
 #include "hwmon.hpp"
+#include <charconv>
+#include <string_view>
 #include "../common/helpers.hpp"
 
 void HwmonBase::add_sensors(const std::vector<hwmon_sensor>& input_sensors)
@@ -173,6 +175,7 @@ void HwmonBase::setup(const std::vector<hwmon_sensor>& input_sensors, const std:
 void HwmonBase::poll_sensors()
 {
     for (auto& [name, sensor] : sensors) {
+        sensor.valid = false;
         if (!sensor.stream.is_open())
             continue;
 
@@ -182,11 +185,24 @@ void HwmonBase::poll_sensors()
         std::stringstream ss;
         ss << sensor.stream.rdbuf();
 
-        if (ss.str().empty())
+        const auto text = ss.str();
+        const auto first = text.find_first_not_of(" \t\r\n");
+        const auto last = text.find_last_not_of(" \t\r\n");
+        if (first == std::string::npos)
             continue;
-
-        sensor.val = std::stoull(ss.str());
+        const auto token = std::string_view(text).substr(first, last - first + 1);
+        uint64_t value = 0;
+        const auto parsed = std::from_chars(token.data(), token.data() + token.size(), value);
+        if (parsed.ec != std::errc{} || parsed.ptr != token.data() + token.size())
+            continue;
+        sensor.val = value;
+        sensor.valid = true;
     }
+}
+
+bool HwmonBase::has_sample(const std::string& generic_name) const {
+    const auto sensor = sensors.find(generic_name);
+    return sensor != sensors.end() && sensor->second.valid;
 }
 
 bool HwmonBase::is_exists(const std::string& generic_name) {

@@ -1,6 +1,7 @@
 #include <yaml-cpp/yaml.h>
 #include <string_view>
 #include <unordered_map>
+#include <cctype>
 #include <cstdint>
 #include <cmath>
 #include <spdlog/spdlog.h>
@@ -249,6 +250,9 @@ static CellStyle parse_cell_style(const YAML::Node& cell) {
     if (cell["truncate"])
         style.truncate = std::max(0, cell["truncate"].as<int>());
 
+    if (cell["wrap"])
+        style.wrap = std::max(0, cell["wrap"].as<int>());
+
     if (cell["value_reserve"] && (cell["value"] || cell["format"])) {
         style.value_reserve = std::max(0, cell["value_reserve"].as<int>());
         style.value_reserve_override = true;
@@ -342,6 +346,24 @@ static bool parse_table_node(hudTable& table, YAML::Node table_node, int font_si
             if (cell["graph"]) {
                 GraphCell gc;
                 gc.ref = parse_value(cell["graph"]);
+                auto read_graph_number = [&](const char* key, float fallback, float low, float high) {
+                    if (!cell[key])
+                        return fallback;
+                    const float value = cell[key].as<float>();
+                    if (!std::isfinite(value) || value < low || value > high)
+                        throw std::runtime_error(std::string("invalid graph ") + key);
+                    return value;
+                };
+                auto& graph = gc.graph_style;
+                graph.width = read_graph_number("width", graph.width, 1, 4096);
+                graph.height = read_graph_number("height", graph.height, 1, 4096);
+                graph.min = read_graph_number("min", graph.min, -1.0e9f, 1.0e9f);
+                graph.max = read_graph_number("max", graph.max, -1.0e9f, 1.0e9f);
+                graph.line_width = read_graph_number("line_width", graph.line_width, 0.1f, 32);
+                if (graph.min >= graph.max)
+                    throw std::runtime_error("graph min must be less than max");
+                if (cell["color"])
+                    gc.color = cell["color"].as<std::string>();
                 gc.style = parse_cell_style(cell);
                 parsed_row.push_back(Cell{gc});
                 append_colspan_placeholders(parsed_row, gc.style);
@@ -404,7 +426,98 @@ static bool parse_table_node(hudTable& table, YAML::Node table_node, int font_si
     return true;
 }
 
+std::optional<HudPosition> parse_hud_position_name(std::string_view text) {
+    if (text.empty() || text == "auto" || text == "custom")
+        return std::nullopt;
+    std::string norm;
+    norm.reserve(text.size());
+    for (char ch : text) {
+        if (ch == '_' || ch == ' ')
+            norm.push_back('-');
+        else
+            norm.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
+    }
+    if (norm == "top-left") return HudPosition::TopLeft;
+    if (norm == "top-center" || norm == "top-middle") return HudPosition::TopCenter;
+    if (norm == "top-right") return HudPosition::TopRight;
+    if (norm == "middle-left") return HudPosition::MiddleLeft;
+    if (norm == "middle-right") return HudPosition::MiddleRight;
+    if (norm == "bottom-left") return HudPosition::BottomLeft;
+    if (norm == "bottom-center" || norm == "bottom-middle") return HudPosition::BottomCenter;
+    if (norm == "bottom-right") return HudPosition::BottomRight;
+    return std::nullopt;
+}
+
+const char* hud_position_to_string(HudPosition pos) {
+    switch (pos) {
+    case HudPosition::TopLeft: return "top-left";
+    case HudPosition::TopCenter: return "top-center";
+    case HudPosition::TopRight: return "top-right";
+    case HudPosition::MiddleLeft: return "middle-left";
+    case HudPosition::MiddleRight: return "middle-right";
+    case HudPosition::BottomLeft: return "bottom-left";
+    case HudPosition::BottomCenter: return "bottom-center";
+    case HudPosition::BottomRight: return "bottom-right";
+    case HudPosition::Count: break;
+    }
+    return "top-left";
+}
+
+std::optional<HudPosition> Config::configured_hud_position() const {
+    return parse_hud_position_name(get<std::string>("hud_position"));
+}
+
+std::string Config::cycle_hud_position() {
+    std::lock_guard lock(m);
+    const auto it = options_.find("hud_position");
+    std::string cur;
+    if (it != options_.end()) {
+        if (const auto* s = std::get_if<std::string>(&it->second))
+            cur = *s;
+    }
+    std::string next_name;
+    if (cur == "top-left") {
+        next_name = "top-right";
+    } else if (cur == "top-right") {
+        next_name = "bottom-right";
+    } else if (cur == "bottom-right") {
+        next_name = "bottom-left";
+    } else {
+        next_name = "top-left";
+    }
+    options_["hud_position"] = next_name;
+    return next_name;
+}
+
+std::vector<std::pair<std::string, std::string>> Config::get_hotkeys() const {
+    std::shared_lock lock(m);
+    std::vector<std::pair<std::string, std::string>> out;
+    static constexpr std::array<std::pair<const char*, const char*>, 8> keys = {{
+        {"toggle_hud", "hotkey_toggle_hud"},
+        {"toggle_hud_position", "hotkey_toggle_hud_position"},
+        {"toggle_logging", "hotkey_toggle_logging"},
+        {"reset_stats", "hotkey_reset_stats"},
+        {"reset_sensor_metrics", "hotkey_reset_sensor_metrics"},
+        {"reset_fps_metrics", "hotkey_reset_fps_metrics"},
+        {"pause_stats", "hotkey_pause_stats"},
+        {"reload_cfg", "hotkey_reload_cfg"},
+    }};
+    out.reserve(keys.size());
+    for (const auto& [action, opt_key] : keys) {
+        std::string val;
+        if (const auto it = options_.find(opt_key); it != options_.end()) {
+            if (const auto* s = std::get_if<std::string>(&it->second))
+                val = *s;
+        }
+        out.emplace_back(action, std::move(val));
+    }
+    return out;
+}
+
 std::optional<std::string> Config::set_option(std::string_view key, const std::string& text) {
+    if (const auto alias_it = option_aliases_.find(key); alias_it != option_aliases_.end())
+        key = alias_it->second;
+
     const auto spec = possible_.find(key);
     if (spec == possible_.end())
         return "unknown option: " + std::string(key);
@@ -412,6 +525,11 @@ std::optional<std::string> Config::set_option(std::string_view key, const std::s
     if (key == "output") {
         // TODO: Support changing output mode for existing client surfaces.
         return "output cannot be changed at runtime (yet)";
+    }
+    if (key == "hud_position" && !text.empty() && text != "auto" && text != "custom" &&
+        !parse_hud_position_name(text)) {
+        return "invalid hud_position '" + text +
+               "' (expected top-left, top-center, top-right, middle-left, middle-right, bottom-left, bottom-center, bottom-right, or auto)";
     }
 
     std::optional<Value> value;

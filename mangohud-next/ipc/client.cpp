@@ -98,6 +98,8 @@ void Client::init(std::shared_ptr<Client>& shared) {
     setup_handshake("frame_ready", &frame_slot, &Client::on_frame, shared);
     setup_handshake("import_failed", &import_failed_slot,
                     &Client::on_import_failed, shared);
+    setup_handshake("hotkey_action", &hotkey_action_slot,
+                    &Client::on_hotkey_action, shared);
 
     thread = std::thread([this] { dbus_thread(); });
 }
@@ -438,11 +440,14 @@ void Client::send_dmabuf_ipc(const std::vector<BufferSet>& buffers, uint32_t wid
 
 void Client::send_config() {
     const double fps_limit = server->config->get<double>("fps_limit");
+    const uint32_t hud_pos = static_cast<uint32_t>(
+        server->config->configured_hud_position().value_or(HudPosition::TopLeft));
+    const auto hotkeys = server->config->get_hotkeys();
     auto self = self_weak.lock();
     if (!self)
         return;
 
-    post([self, fps_limit]() {
+    post([self, fps_limit, hud_pos, hotkeys]() {
         sd_bus_message* msg = nullptr;
 
         int r = sd_bus_message_new_signal(self->bus, &msg, kObjPath, kIface, "config");
@@ -452,13 +457,30 @@ void Client::send_config() {
             return r;
         }
 
-        r = sd_bus_message_append(msg, "dbb", fps_limit,
+        r = sd_bus_message_append(msg, "dbbu", fps_limit,
                                   static_cast<int>(self->output_mode == OutputMode::Layer),
-                                  static_cast<int>(self->output_mode == OutputMode::Inject));
-        SPDLOG_DEBUG("sent fps_limit: {}", fps_limit);
+                                  static_cast<int>(self->output_mode == OutputMode::Inject),
+                                  hud_pos);
+        SPDLOG_DEBUG("sent fps_limit: {} hud_pos: {}", fps_limit, hud_pos);
 
         if (r < 0) {
             SPDLOG_DEBUG("failed to append to message {}", r);
+            sd_bus_message_unref(msg);
+            return r;
+        }
+
+        r = sd_bus_message_open_container(msg, 'a', "(ss)");
+        if (r >= 0) {
+            for (const auto& [action, spec] : hotkeys) {
+                r = sd_bus_message_append(msg, "(ss)", action.c_str(), spec.c_str());
+                if (r < 0)
+                    break;
+            }
+            if (r >= 0)
+                r = sd_bus_message_close_container(msg);
+        }
+        if (r < 0) {
+            SPDLOG_DEBUG("failed to append hotkeys {}", r);
             sd_bus_message_unref(msg);
             return r;
         }
@@ -565,6 +587,7 @@ Client::~Client() {
     sd_bus_slot_unref(spdlog_slot);
     sd_bus_slot_unref(frame_slot);
     sd_bus_slot_unref(import_failed_slot);
+    sd_bus_slot_unref(hotkey_action_slot);
 
     if (bus) {
         sd_bus_unref(bus);
@@ -716,5 +739,21 @@ int Client::on_import_failed(sd_bus_message* m, void* userdata, sd_bus_error*) {
 
     if (self->renderer)
         self->renderer->method_failed();
+    return 0;
+}
+
+int Client::on_hotkey_action(sd_bus_message* m, void* userdata, sd_bus_error*) {
+    auto* w = static_cast<std::weak_ptr<Client>*>(userdata);
+    auto self = w->lock();
+    if (!self || !self->server)
+        return 0;
+
+    const char* action = nullptr;
+    int r = sd_bus_message_read(m, "s", &action);
+    if (r <= 0 || !action)
+        return 0;
+
+    const std::string result = self->server->execute_action(action);
+    SPDLOG_DEBUG("client {} triggered hotkey '{}' -> {}", self->pid, action, result);
     return 0;
 }

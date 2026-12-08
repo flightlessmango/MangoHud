@@ -72,6 +72,7 @@ protected:
     std::chrono::nanoseconds delta_time_ns;
 
     virtual void pre_poll_overrides() {}
+    virtual unsigned optional_readings() { return GPU_ALL_METRICS; }
     void poll();
     void check_pids_existence();
 

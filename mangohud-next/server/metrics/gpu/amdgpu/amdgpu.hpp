@@ -19,7 +19,8 @@ private:
         { "average_power",  "power1_average"  },
         { "current_power",  "power1_input"    },
         { "power_limit"  ,  "power1_cap"      },
-        { "fan"          ,  "fan1_input"      }
+        { "fan"          ,  "fan1_input"      },
+        { "fan_enable"   ,  "fan1_enable"     }
     };
 
     const std::vector<hwmon_sensor> sysfs_sensors = {
@@ -32,6 +33,7 @@ private:
     HwmonBase sysfs_hwmon;
     std::map<pid_t, uint64_t> previous_gpu_times;
 
+    unsigned optional_readings() override;
     bool metrics_available = false;
     bool gpu_load_needs_dividing = false;
 

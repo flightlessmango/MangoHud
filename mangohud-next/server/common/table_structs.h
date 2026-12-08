@@ -41,9 +41,19 @@ struct CellStyle {
     float font_scale = 1.0f;
     int colspan = 1;
     int truncate = 0;
+    int wrap = 0;
     int value_reserve = 4;
     bool value_reserve_override = false;
     CellAlign align = CellAlign::Default;
+};
+
+struct GraphStyle {
+    float width = 100.0f;
+    float height = 50.0f;
+    float min = 0.0f;
+    float max = 50.0f;
+    float line_width = 2.0f;
+    ImVec4 line_color = {0, 1, 0, 1};
 };
 
 struct TextCell {
@@ -52,6 +62,7 @@ struct TextCell {
     ImVec4 vec;
     std::string unit;
     std::vector<float> data;
+    GraphStyle graph_style;
     CellStyle style;
 };
 
@@ -74,12 +85,8 @@ struct FormatCell {
 
 struct GraphCell {
     MetricRef ref;
-    std::string graph;
-    int width = 0;
-    int height = 0;
-    int min = 0;
-    int max = 0;
-    uint32_t color;
+    GraphStyle graph_style;
+    std::string color = "00FF00FF";
     CellStyle style;
 };
 
@@ -92,6 +99,7 @@ struct ProgressCell {
     float value = 0.0f;
     float min_value = 0.0f;
     float max_value = 100.0f;
+    bool has_value = true;
     std::string text;
     std::string layout_text;
     std::string unit;
@@ -133,6 +141,18 @@ struct hudTable {
     std::vector<std::vector<MaybeCell>> rows;
 };
 
+enum class HudPosition : uint32_t {
+    TopLeft = 0,
+    TopCenter = 1,
+    TopRight = 2,
+    MiddleLeft = 3,
+    MiddleRight = 4,
+    BottomLeft = 5,
+    BottomCenter = 6,
+    BottomRight = 7,
+    Count = 8,
+};
+
 struct HudWindow {
     bool background = true;
     ImVec2 position = {10.0f, 10.0f};
@@ -141,6 +161,12 @@ struct HudWindow {
 
 struct HudConfig {
     std::string font = "default";
+    bool use_position_preset = false;
+    HudPosition position_preset = HudPosition::TopLeft;
+    float offset_x = 0.0f;
+    float offset_y = 0.0f;
+    float margin_x = 10.0f;
+    float margin_y = 10.0f;
     std::vector<HudWindow> windows;
 
     HudConfig() {

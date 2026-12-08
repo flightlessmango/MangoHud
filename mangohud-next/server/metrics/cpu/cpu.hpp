@@ -20,6 +20,8 @@ public:
 
     virtual float get_power_usage() = 0;
     virtual float get_uncore_power_usage() { return 0.f; }
+    virtual bool has_power_usage() const { return _is_initialized; }
+    virtual bool has_uncore_power_usage() const { return false; }
     virtual ~CPUPower() = default;
 };
 
@@ -47,6 +49,7 @@ private:
 public:
     void find_temperature_sensor();
     int get_temperature();
+    bool has_temperature() const { return found_sensor && hwmon.has_sample("temperature"); }
     virtual ~CPUTemp() {};
 };
 
@@ -57,6 +60,7 @@ private:
 
     std::vector<uint64_t> prev_idle_times;
     std::vector<uint64_t> prev_total_times;
+    std::vector<bool> prev_load_valid;
 
     void poll_load();
     void poll_frequency();

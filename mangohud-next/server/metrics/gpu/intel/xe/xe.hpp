@@ -54,9 +54,11 @@ private:
     };
 
     bool drm_available = false;
+    bool power_primed = false;
 
 protected:
     void pre_poll_overrides() override;
+    unsigned optional_readings() override;
 
 public:
     Intel_xe(

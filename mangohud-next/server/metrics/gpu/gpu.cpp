@@ -139,7 +139,8 @@ void GPU::poll() {
                 .is_other_throttled     = get_is_other_throttled(),
 
                 .fan_speed              = get_fan_speed(),
-                .fan_rpm                = get_fan_rpm()
+                .fan_rpm                = get_fan_rpm(),
+                .optional_readings      = optional_readings()
             };
 
             std::vector<pid_t> pids;

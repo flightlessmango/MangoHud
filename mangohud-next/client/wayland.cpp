@@ -5,6 +5,7 @@
 #include <cstring>
 #include <algorithm>
 #include <spdlog/spdlog.h>
+#include <sys/mman.h>
 #include <unistd.h>
 #include "mesa/os_time.h"
 #include "string_utils.h"
@@ -209,6 +210,7 @@ void Wayland::on_global(void* data, wl_globals& global, wl_registry* registry,
 
     seat->queue = global.queue;
     seat->display = global.display;
+    seat->wayland = wayland;
     seat->registry_name = name;
     wl_proxy_set_queue(reinterpret_cast<wl_proxy*>(seat->seat), global.queue);
     if (wl_seat_add_listener(seat->seat, &seat_listener, seat.get()) != 0) {
@@ -267,25 +269,113 @@ void Wayland::on_seat_name(void* data, wl_seat*, const char* name)
     SPDLOG_DEBUG("wl seat name: registry_name={} seat={}", seat->registry_name, snapshot.identifier);
 }
 
-void Wayland::on_keyboard_keymap(void*, wl_keyboard*, uint32_t, int32_t fd, uint32_t)
-{
-    if (fd >= 0)
-        close(fd);
+static std::vector<uint32_t> collect_keysyms(const seat_data& seat, uint32_t keycode) {
+    std::vector<uint32_t> out;
+    if (!seat.xkb_state_)
+        return out;
+    const xkb_keysym_t* syms = nullptr;
+    const int n = xkb_state_key_get_syms(seat.xkb_state_, keycode, &syms);
+    for (int i = 0; i < n; ++i) {
+        if (syms[i] != XKB_KEY_NoSymbol &&
+            std::find(out.begin(), out.end(), syms[i]) == out.end())
+            out.push_back(syms[i]);
+    }
+    if (seat.xkb_keymap_) {
+        const xkb_layout_index_t layout = xkb_state_key_get_layout(seat.xkb_state_, keycode);
+        for (xkb_level_index_t level = 0; level <= 1; ++level) {
+            const xkb_keysym_t* lsyms = nullptr;
+            const int ln = xkb_keymap_key_get_syms_by_level(seat.xkb_keymap_, keycode, layout, level, &lsyms);
+            for (int i = 0; i < ln; ++i) {
+                if (lsyms[i] != XKB_KEY_NoSymbol &&
+                    std::find(out.begin(), out.end(), lsyms[i]) == out.end())
+                    out.push_back(lsyms[i]);
+            }
+        }
+    }
+    return out;
 }
 
-void Wayland::on_keyboard_enter(void* data, wl_keyboard*, uint32_t serial, wl_surface* surface, wl_array*)
+void Wayland::sync_hotkeys() {
+    if (!ipc || !ipc->has_hotkeys())
+        return;
+
+    std::vector<uint32_t> all_syms;
+    {
+        std::lock_guard lock(seats_m);
+        for (const auto& seat : seats) {
+            std::lock_guard s_lock(seat->state_m);
+            if (!seat->focus.keyboard.active)
+                continue;
+            for (const auto& [_, syms] : seat->pressed_keys) {
+                for (uint32_t sym : syms) {
+                    if (std::find(all_syms.begin(), all_syms.end(), sym) == all_syms.end())
+                        all_syms.push_back(sym);
+                }
+            }
+        }
+    }
+    ipc->update_hotkeys(all_syms);
+}
+
+void Wayland::on_keyboard_keymap(void* data, wl_keyboard*, uint32_t format, int32_t fd, uint32_t size)
+{
+    auto* seat = static_cast<seat_data*>(data);
+    if (fd < 0)
+        return;
+
+    if (!seat || format != WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 || size == 0) {
+        close(fd);
+        return;
+    }
+
+    char* map_shm = static_cast<char*>(mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0));
+    if (map_shm == MAP_FAILED) {
+        close(fd);
+        return;
+    }
+
+    std::lock_guard lock(seat->state_m);
+    seat->pressed_keys.clear();
+    seat->destroy_xkb();
+    seat->xkb_ctx = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+    if (seat->xkb_ctx) {
+        seat->xkb_keymap_ = xkb_keymap_new_from_string(
+            seat->xkb_ctx, map_shm, XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS);
+        if (seat->xkb_keymap_)
+            seat->xkb_state_ = xkb_state_new(seat->xkb_keymap_);
+    }
+
+    munmap(map_shm, size);
+    close(fd);
+}
+
+void Wayland::on_keyboard_enter(void* data, wl_keyboard*, uint32_t serial, wl_surface* surface, wl_array* keys)
 {
     auto* seat = static_cast<seat_data*>(data);
     SPDLOG_DEBUG("wl keyboard enter: seat={} serial={} surface=0x{:x}",
                  seat ? seat->identifier() : "unknown", serial, (uint64_t)surface);
     if (seat) {
         auto snapshot = seat->set_keyboard(true, os_time_get_nano());
+        if (keys) {
+            std::lock_guard lock(seat->state_m);
+            seat->pressed_keys.clear();
+            const uint32_t* raw_keys = static_cast<const uint32_t*>(keys->data);
+            const size_t count = keys->size / sizeof(uint32_t);
+            for (size_t i = 0; i < count; ++i) {
+                const uint32_t keycode = raw_keys[i] + 8;
+                auto syms = collect_keysyms(*seat, keycode);
+                if (!syms.empty())
+                    seat->pressed_keys[keycode] = std::move(syms);
+            }
+        }
         SPDLOG_DEBUG("wl focus signal: keyboard=true keyboard_entered={} pointer_entered={} presentation={} focused={} seat={}",
                      snapshot.focus.keyboard.active,
                      snapshot.focus.pointer.active,
                      snapshot.focus.presentation.active,
                      snapshot.focus.focused(),
                      snapshot.identifier);
+        if (seat->wayland)
+            seat->wayland->sync_hotkeys();
     }
 }
 
@@ -302,7 +392,48 @@ void Wayland::on_keyboard_leave(void* data, wl_keyboard*, uint32_t serial, wl_su
                      snapshot.focus.presentation.active,
                      snapshot.focus.focused(),
                      snapshot.identifier);
+        if (seat->wayland)
+            seat->wayland->sync_hotkeys();
     }
+}
+
+void Wayland::on_keyboard_key(void* data, wl_keyboard*, uint32_t, uint32_t, uint32_t key, uint32_t state)
+{
+    auto* seat = static_cast<seat_data*>(data);
+    if (!seat)
+        return;
+
+    const uint32_t keycode = key + 8;
+    {
+        std::lock_guard lock(seat->state_m);
+        if (state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+            auto syms = collect_keysyms(*seat, keycode);
+            if (!syms.empty())
+                seat->pressed_keys[keycode] = std::move(syms);
+        } else {
+            seat->pressed_keys.erase(keycode);
+        }
+    }
+    if (seat->wayland)
+        seat->wayland->sync_hotkeys();
+}
+
+void Wayland::on_keyboard_modifiers(void* data, wl_keyboard*, uint32_t, uint32_t mods_depressed,
+                                    uint32_t mods_latched, uint32_t mods_locked, uint32_t group)
+{
+    auto* seat = static_cast<seat_data*>(data);
+    if (!seat)
+        return;
+    {
+        std::lock_guard lock(seat->state_m);
+        if (seat->xkb_state_) {
+            xkb_state_update_mask(seat->xkb_state_, mods_depressed, mods_latched, mods_locked, 0, 0, group);
+            for (auto& [keycode, syms] : seat->pressed_keys)
+                syms = collect_keysyms(*seat, keycode);
+        }
+    }
+    if (seat->wayland)
+        seat->wayland->sync_hotkeys();
 }
 
 void Wayland::on_preferred_scale(void* data, wp_fractional_scale_v1*, uint32_t scale)
@@ -618,16 +749,55 @@ std::shared_ptr<shm_buffer> Wayland::present(const std::shared_ptr<surface_data>
         return nullptr;
     }
 
-    wl_surface_attach(surf_data->overlay_surf, slot->buffer, 0, 0);
+    int dst_width = slot->width;
+    int dst_height = slot->height;
+    uint32_t scale = surf_data->preferred_scale.load(std::memory_order_acquire);
+    if (scale == 0)
+        scale = 120;
     if (surf_data->viewport) {
-        uint32_t scale = surf_data->preferred_scale.load(std::memory_order_acquire);
-        if (scale == 0)
-            scale = 120;
-
-        int dst_width = std::max(1, static_cast<int>((uint64_t(slot->width) * 120 + scale - 1) / scale));
-        int dst_height = std::max(1, static_cast<int>((uint64_t(slot->height) * 120 + scale - 1) / scale));
+        dst_width = std::max(1, static_cast<int>((uint64_t(slot->width) * 120 + scale - 1) / scale));
+        dst_height = std::max(1, static_cast<int>((uint64_t(slot->height) * 120 + scale - 1) / scale));
         wp_viewport_set_destination(surf_data->viewport, dst_width, dst_height);
     }
+    if (surf_data->sub_surf) {
+        const auto [res_w, res_h] = ipc->resolution_dims();
+        if (res_w > 0 && res_h > 0) {
+            const int logical_w = std::max(1, static_cast<int>((uint64_t(res_w) * 120 + scale - 1) / scale));
+            const int logical_h = std::max(1, static_cast<int>((uint64_t(res_h) * 120 + scale - 1) / scale));
+            const int max_x = std::max(0, logical_w - dst_width);
+            const int max_y = std::max(0, logical_h - dst_height);
+            int sub_x = 0;
+            int sub_y = 0;
+            if (dst_width < logical_w || dst_height < logical_h) {
+                switch (ipc->hud_position()) {
+                case HudPosition::TopLeft:
+                    break;
+                case HudPosition::TopCenter:
+                    sub_x = max_x / 2; break;
+                case HudPosition::TopRight:
+                    sub_x = max_x; break;
+                case HudPosition::MiddleLeft:
+                    sub_y = max_y / 2; break;
+                case HudPosition::MiddleRight:
+                    sub_x = max_x; sub_y = max_y / 2; break;
+                case HudPosition::BottomLeft:
+                    sub_y = max_y; break;
+                case HudPosition::BottomCenter:
+                    sub_x = max_x / 2; sub_y = max_y; break;
+                case HudPosition::BottomRight:
+                    sub_x = max_x; sub_y = max_y; break;
+                case HudPosition::Count:
+                    break;
+                }
+            }
+            if (sub_x != surf_data->last_sub_x || sub_y != surf_data->last_sub_y) {
+                wl_subsurface_set_position(surf_data->sub_surf, sub_x, sub_y);
+                surf_data->last_sub_x = sub_x;
+                surf_data->last_sub_y = sub_y;
+            }
+        }
+    }
+    wl_surface_attach(surf_data->overlay_surf, slot->buffer, 0, 0);
     wl_surface_damage(surf_data->overlay_surf, 0, 0, slot->width, slot->height);
     wl_surface_damage_buffer(surf_data->overlay_surf, 0, 0, slot->width, slot->height);
     wl_surface_commit(surf_data->overlay_surf);

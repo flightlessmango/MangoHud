@@ -34,14 +34,14 @@ bool Nvidia::init_nvml(const std::string& pci_dev) {
         return false;
 
     nvmlReturn_t result = nvml->nvmlInit_v2();
-    
+
     if (NVML_SUCCESS != result) {
         SPDLOG_ERROR("Nvidia module initialization failed: {}", nvml->nvmlErrorString(result));
         return false;
     }
 
     result = nvml->nvmlDeviceGetHandleByPciBusId_v2(pci_dev.c_str(), &device);
-    
+
     if (NVML_SUCCESS != result) {
         SPDLOG_ERROR("Getting device handle by PCI bus ID failed: {}", nvml->nvmlErrorString(result));
         return false;
@@ -69,13 +69,20 @@ const std::vector<nvmlProcessInfo_v1_t> Nvidia::get_processes() {
 }
 
 int Nvidia::get_load() {
+    if (!nvml_available || !nvml || !nvml->nvmlDeviceGetUtilizationRates) {
+        last_load_valid = false;
+        return 0;
+    }
     nvmlUtilization_st nvml_utilization;
 
     nvmlReturn_t ret = nvml->nvmlDeviceGetUtilizationRates(device, &nvml_utilization);
 
-    if (ret != NVML_SUCCESS)
+    if (ret != NVML_SUCCESS) {
+        last_load_valid = false;
         return 0;
+    }
 
+    last_load_valid = true;
     return nvml_utilization.gpu;
 }
 
@@ -142,8 +149,14 @@ float Nvidia::get_process_vram_used(pid_t pid) {
 }
 
 void Nvidia::pre_poll_overrides() {
+    if (!nvml_available || !nvml) {
+        slow_optional_readings = 0;
+        last_load_valid = false;
+        return;
+    }
     throttle_reasons = 0;
-    nvml->nvmlDeviceGetCurrentClocksThrottleReasons(device, &throttle_reasons);
+    if (nvml->nvmlDeviceGetCurrentClocksThrottleReasons)
+        nvml->nvmlDeviceGetCurrentClocksThrottleReasons(device, &throttle_reasons);
 
     const auto now = std::chrono::steady_clock::now();
     if (last_slow_poll != std::chrono::steady_clock::time_point{} &&
@@ -152,25 +165,50 @@ void Nvidia::pre_poll_overrides() {
 
     last_slow_poll = now;
     slow_metrics = {};
+    slow_optional_readings = 0;
     nvmlMemory_st memory = {};
-    if (nvml->nvmlDeviceGetMemoryInfo(device, &memory) == NVML_SUCCESS) {
+    if (nvml->nvmlDeviceGetMemoryInfo &&
+        nvml->nvmlDeviceGetMemoryInfo(device, &memory) == NVML_SUCCESS) {
         slow_metrics.vram_used = memory.used / 1024.f / 1024.f / 1024.f;
         slow_metrics.memory_total = memory.total / 1024.f / 1024.f / 1024.f;
+        slow_optional_readings |= GPU_VRAM_USED | GPU_VRAM_TOTAL;
     }
 
     unsigned int value = 0;
-    if (nvml->nvmlDeviceGetClockInfo(device, NVML_CLOCK_MEM, &value) == NVML_SUCCESS)
+    if (nvml->nvmlDeviceGetClockInfo &&
+        nvml->nvmlDeviceGetClockInfo(device, NVML_CLOCK_MEM, &value) == NVML_SUCCESS) {
         slow_metrics.memory_clock = value;
-    if (nvml->nvmlDeviceGetTemperature(device, NVML_TEMPERATURE_GPU, &value) == NVML_SUCCESS)
+        slow_optional_readings |= GPU_VRAM_CLOCK;
+    }
+    if (nvml->nvmlDeviceGetTemperature &&
+        nvml->nvmlDeviceGetTemperature(device, NVML_TEMPERATURE_GPU, &value) == NVML_SUCCESS) {
         slow_metrics.temperature = value;
-    if (nvml->nvmlDeviceGetClockInfo(device, NVML_CLOCK_GRAPHICS, &value) == NVML_SUCCESS)
+        slow_optional_readings |= GPU_TEMP;
+    }
+    if (nvml->nvmlDeviceGetClockInfo &&
+        nvml->nvmlDeviceGetClockInfo(device, NVML_CLOCK_GRAPHICS, &value) == NVML_SUCCESS) {
         slow_metrics.core_clock = value;
-    if (nvml->nvmlDeviceGetPowerUsage(device, &value) == NVML_SUCCESS)
+        slow_optional_readings |= GPU_CORE_CLOCK;
+    }
+    if (nvml->nvmlDeviceGetPowerUsage &&
+        nvml->nvmlDeviceGetPowerUsage(device, &value) == NVML_SUCCESS) {
         slow_metrics.power_usage = value / 1000.f;
-    if (nvml->nvmlDeviceGetPowerManagementLimit(device, &value) == NVML_SUCCESS)
+        slow_optional_readings |= GPU_POWER;
+    }
+    if (nvml->nvmlDeviceGetPowerManagementLimit &&
+        nvml->nvmlDeviceGetPowerManagementLimit(device, &value) == NVML_SUCCESS) {
         slow_metrics.power_limit = value / 1000.f;
-    if (nvml->nvmlDeviceGetFanSpeed(device, &value) == NVML_SUCCESS)
+        slow_optional_readings |= GPU_POWER_LIMIT;
+    }
+    if (nvml->nvmlDeviceGetFanSpeed &&
+        nvml->nvmlDeviceGetFanSpeed(device, &value) == NVML_SUCCESS) {
         slow_metrics.fan_speed = value;
+        slow_optional_readings |= GPU_FAN_SPEED;
+    }
 
     processes = get_processes();
+}
+
+unsigned Nvidia::optional_readings() {
+    return slow_optional_readings | (last_load_valid ? GPU_LOAD : 0u);
 }

@@ -61,20 +61,51 @@ int Intel_xe::get_voltage() {
 }
 
 float Intel_xe::get_power_usage() {
+    if (!hwmon.has_sample("energy"))
+        return 0.f;
     uint64_t current_power_usage = hwmon.get_sensor_value("energy");
 
     if (!previous_power_usage) {
         previous_power_usage = current_power_usage;
-        return 0;
+        power_primed = false;
+        return 0.f;
     }
 
-    float delta = current_power_usage - previous_power_usage;
-    delta /= std::chrono::duration_cast<std::chrono::milliseconds>(delta_time_ns).count();
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(delta_time_ns).count();
+    if (ms <= 0) {
+        power_primed = false;
+        return 0.f;
+    }
+
+    float delta = static_cast<float>(current_power_usage - previous_power_usage);
+    delta /= static_cast<float>(ms);
     delta *= 1000.f;
 
     previous_power_usage = current_power_usage;
+    power_primed = true;
 
     return delta / 1'000'000.f;
+}
+
+unsigned Intel_xe::optional_readings() {
+    unsigned readings = 0;
+    if (drm_available)
+        readings |= GPU_VRAM_USED | GPU_VRAM_TOTAL;
+    if (hwmon.has_sample("vram_temp"))
+        readings |= GPU_MEMORY_TEMP;
+    if (hwmon.has_sample("temp"))
+        readings |= GPU_TEMP;
+    if (ifs_gpu_clock.is_open())
+        readings |= GPU_CORE_CLOCK;
+    if (hwmon.has_sample("voltage"))
+        readings |= GPU_VOLTAGE;
+    if (hwmon.has_sample("energy") && power_primed)
+        readings |= GPU_POWER;
+    if (hwmon.has_sample("power_limit"))
+        readings |= GPU_POWER_LIMIT;
+    if (hwmon.has_sample("fan_speed"))
+        readings |= GPU_FAN_SPEED;
+    return readings;
 }
 
 float Intel_xe::get_power_limit() {
