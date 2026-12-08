@@ -56,7 +56,7 @@ static PFN_vkSetDeviceLoaderData FindSetDeviceLoaderData(const VkDeviceCreateInf
 class VkInstanceOverrides {
 public:
     static VkResult CreateDevice(
-        const vkroots::VkInstanceDispatch* dispatch,
+        const vkroots::VkPhysicalDeviceDispatch& dispatch,
         VkPhysicalDevice physicalDevice,
         const VkDeviceCreateInfo* pCreateInfo,
         const VkAllocationCallbacks* pAllocator,
@@ -119,10 +119,10 @@ public:
         }
 
 #ifdef VK_EXT_present_timing
-        return PresentationTiming::create_device(dispatch, physicalDevice, ci, pAllocator, pDevice, exts, newPNext);
+        return PresentationTiming::create_device(dispatch.pInstanceDispatch, physicalDevice, ci, pAllocator, pDevice, exts, newPNext);
 #else
         ci.pNext = newPNext;
-        return dispatch->CreateDevice(physicalDevice, &ci, pAllocator, pDevice);
+        return dispatch.CreateDevice(physicalDevice, &ci, pAllocator, pDevice);
 #endif
     }
 
@@ -168,19 +168,19 @@ public:
 #endif
     }
 
-    static void DestroyInstance(const vkroots::VkInstanceDispatch* dispatch, VkInstance instance,
+    static void DestroyInstance(const vkroots::VkInstanceDispatch& dispatch, VkInstance instance,
                                 const VkAllocationCallbacks* allocator) {
 #ifdef VK_EXT_present_timing
         PresentationTiming::destroy_instance(instance);
 #endif
-        dispatch->DestroyInstance(instance, allocator);
+        dispatch.DestroyInstance(instance, allocator);
     }
 
-    static VkResult CreateWaylandSurfaceKHR(const vkroots::VkInstanceDispatch* dispatch, VkInstance instance,
+    static VkResult CreateWaylandSurfaceKHR(const vkroots::VkInstanceDispatch& dispatch, VkInstance instance,
                                      const VkWaylandSurfaceCreateInfoKHR *pCreateInfo,
                                      const VkAllocationCallbacks *pAllocator, VkSurfaceKHR *pSurface)
     {
-        VkResult r = dispatch->CreateWaylandSurfaceKHR(instance, pCreateInfo, pAllocator, pSurface);
+        VkResult r = dispatch.CreateWaylandSurfaceKHR(instance, pCreateInfo, pAllocator, pSurface);
         if (r != VK_SUCCESS)
             return r;
         if (!layer) layer = std::make_unique<Layer>();
@@ -190,11 +190,11 @@ public:
     }
 
 #ifdef VK_USE_PLATFORM_XLIB_KHR
-    static VkResult CreateXlibSurfaceKHR(const vkroots::VkInstanceDispatch* dispatch, VkInstance instance,
+    static VkResult CreateXlibSurfaceKHR(const vkroots::VkInstanceDispatch& dispatch, VkInstance instance,
                                         const VkXlibSurfaceCreateInfoKHR* info,
                                         const VkAllocationCallbacks* allocator, VkSurfaceKHR* surface)
     {
-        auto result = dispatch->CreateXlibSurfaceKHR(instance, info, allocator, surface);
+        auto result = dispatch.CreateXlibSurfaceKHR(instance, info, allocator, surface);
         if (result == VK_SUCCESS) {
             if (!layer) layer = std::make_unique<Layer>();
             if (!x11) x11 = std::make_unique<X11>(layer->ipc);
@@ -204,11 +204,11 @@ public:
     }
 #endif
 
-    static VkResult CreateXcbSurfaceKHR(const vkroots::VkInstanceDispatch* dispatch, VkInstance instance,
+    static VkResult CreateXcbSurfaceKHR(const vkroots::VkInstanceDispatch& dispatch, VkInstance instance,
                                        const VkXcbSurfaceCreateInfoKHR* info,
                                        const VkAllocationCallbacks* allocator, VkSurfaceKHR* surface)
     {
-        auto result = dispatch->CreateXcbSurfaceKHR(instance, info, allocator, surface);
+        auto result = dispatch.CreateXcbSurfaceKHR(instance, info, allocator, surface);
         if (result == VK_SUCCESS) {
             if (!layer) layer = std::make_unique<Layer>();
             if (!x11) x11 = std::make_unique<X11>(layer->ipc);
@@ -219,11 +219,11 @@ public:
         return result;
     }
 
-    static void DestroySurfaceKHR(const vkroots::VkInstanceDispatch* dispatch, VkInstance instance,
+    static void DestroySurfaceKHR(const vkroots::VkInstanceDispatch& dispatch, VkInstance instance,
                                   VkSurfaceKHR surface, const VkAllocationCallbacks *pAllocator)
     {
         if (wayland) wayland->destroy_surface(surface);
-        return dispatch->DestroySurfaceKHR(instance, surface, pAllocator);
+        return dispatch.DestroySurfaceKHR(instance, surface, pAllocator);
     }
 };
 
@@ -237,31 +237,28 @@ class VkDeviceOverrides {
 public:
 #ifdef VK_EXT_present_timing
     static VkResult SetSwapchainPresentTimingQueueSizeEXT(
-        const vkroots::VkDeviceDispatch* dispatch, VkDevice device,
+        const vkroots::VkDeviceDispatch& dispatch, VkDevice device,
         VkSwapchainKHR swapchain, uint32_t size) {
-        auto set_queue = reinterpret_cast<PFN_vkSetSwapchainPresentTimingQueueSizeEXT>(
-            dispatch->GetDeviceProcAddr(device, "vkSetSwapchainPresentTimingQueueSizeEXT"));
         auto sc = layer ? layer->get_swapchain_data(swapchain) : nullptr;
         if (!sc || !sc->timing.managed)
-            return set_queue(device, swapchain, size);
+            return dispatch.SetSwapchainPresentTimingQueueSizeEXT(device, swapchain, size);
         std::lock_guard lock(sc->timing.m);
         return sc->timing.set_application_queue_size(size);
     }
 
     static VkResult GetPastPresentationTimingEXT(
-        const vkroots::VkDeviceDispatch* dispatch, VkDevice device,
+        const vkroots::VkDeviceDispatch& dispatch, VkDevice device,
         const VkPastPresentationTimingInfoEXT* info,
         VkPastPresentationTimingPropertiesEXT* properties) {
         auto sc = layer ? layer->get_swapchain_data(info->swapchain) : nullptr;
         if (!sc || !sc->timing.managed)
-            return reinterpret_cast<PFN_vkGetPastPresentationTimingEXT>(
-                dispatch->GetDeviceProcAddr(device, "vkGetPastPresentationTimingEXT"))(device, info, properties);
+            return dispatch.GetPastPresentationTimingEXT(device, info, properties);
         std::lock_guard lock(sc->timing.m);
         return sc->timing.get_application_results(properties);
     }
 #endif
     static VkResult CreateSwapchainKHR(
-        const vkroots::VkDeviceDispatch* pDispatch,
+        const vkroots::VkDeviceDispatch& pDispatch,
         VkDevice device,
         const VkSwapchainCreateInfoKHR* pCreateInfo,
         const VkAllocationCallbacks* pAllocator,
@@ -269,22 +266,22 @@ public:
     {
         VkSwapchainCreateInfoKHR create_info = *pCreateInfo;
 #ifdef VK_EXT_present_timing
-        auto timing_config = PresentationTiming::prepare_swapchain(pDispatch, create_info);
+        auto timing_config = PresentationTiming::prepare_swapchain(&pDispatch, create_info);
 #endif
-        VkResult r = pDispatch->CreateSwapchainKHR(pDispatch->Device, &create_info, pAllocator, pSwapchain);
+        VkResult r = pDispatch.CreateSwapchainKHR(pDispatch.Device, &create_info, pAllocator, pSwapchain);
 #ifdef VK_EXT_present_timing
         if (r != VK_SUCCESS && timing_config.enabled && create_info.flags != pCreateInfo->flags) {
             timing_config.enabled = false;
-            r = pDispatch->CreateSwapchainKHR(pDispatch->Device, pCreateInfo, pAllocator, pSwapchain);
+            r = pDispatch.CreateSwapchainKHR(pDispatch.Device, pCreateInfo, pAllocator, pSwapchain);
         }
 #endif
         if (r != VK_SUCCESS)
             return r;
 
         uint32_t count = 0;
-        r = pDispatch->GetSwapchainImagesKHR(pDispatch->Device, *pSwapchain, &count, nullptr);
+        r = pDispatch.GetSwapchainImagesKHR(pDispatch.Device, *pSwapchain, &count, nullptr);
         if (r != VK_SUCCESS || count == 0) {
-            pDispatch->DestroySwapchainKHR(pDispatch->Device, *pSwapchain, pAllocator);
+            pDispatch.DestroySwapchainKHR(pDispatch.Device, *pSwapchain, pAllocator);
             return (r == VK_SUCCESS) ? VK_ERROR_INITIALIZATION_FAILED : r;
         }
 
@@ -306,10 +303,10 @@ public:
 
             auto fpGetPhysicalDeviceProperties2KHR =
                 reinterpret_cast<PFN_vkGetPhysicalDeviceProperties2KHR>(
-                    pDispatch->pPhysicalDeviceDispatch->pInstanceDispatch->GetInstanceProcAddr(
-                    pDispatch->pPhysicalDeviceDispatch->Instance, "vkGetPhysicalDeviceProperties2KHR"));
+                    pDispatch.pPhysicalDeviceDispatch->pInstanceDispatch->GetInstanceProcAddr(
+                    pDispatch.pPhysicalDeviceDispatch->pInstanceDispatch->Instance, "vkGetPhysicalDeviceProperties2KHR"));
 
-            fpGetPhysicalDeviceProperties2KHR(pDispatch->PhysicalDevice, &props2);
+            fpGetPhysicalDeviceProperties2KHR(pDispatch.PhysicalDevice, &props2);
             if (drm_props.hasRender)
                 info.renderMinor = drm_props.renderMinor;
             if (driver_props.driverInfo[0] != '\0')
@@ -319,13 +316,13 @@ public:
         }
         layer->ipc->set_client_info(std::move(info));
 
-        layer->init_overlay_resources(pCreateInfo, pDispatch, count);
-        r = layer->create_swapchain_data(pSwapchain, pCreateInfo, pDispatch);
+        layer->init_overlay_resources(pCreateInfo, &pDispatch, count);
+        r = layer->create_swapchain_data(pSwapchain, pCreateInfo, &pDispatch);
         if (r != VK_SUCCESS)
             return r;
 #ifdef VK_EXT_present_timing
         auto sc = layer->get_swapchain_data(*pSwapchain);
-        layer->timing.init_swapchain(pDispatch, device, *pSwapchain, sc, timing_config);
+        layer->timing.init_swapchain(&pDispatch, device, *pSwapchain, sc, timing_config);
 #endif
         layer->ipc->start(count);
         layer->ipc->send_resolution(pCreateInfo->imageExtent.width, pCreateInfo->imageExtent.height);
@@ -333,14 +330,14 @@ public:
 
         layer->g_vkSetDebugUtilsObjectNameEXT =
         reinterpret_cast<PFN_vkSetDebugUtilsObjectNameEXT>(
-            vkGetInstanceProcAddr(pDispatch->pPhysicalDeviceDispatch->Instance, "vkSetDebugUtilsObjectNameEXT"));
+            vkGetInstanceProcAddr(pDispatch.pPhysicalDeviceDispatch->pInstanceDispatch->Instance, "vkSetDebugUtilsObjectNameEXT"));
         if (wayland)
             wayland->ensure_overlay(pCreateInfo->surface);
         return VK_SUCCESS;
     }
 
     static void DestroySwapchainKHR(
-    const vkroots::VkDeviceDispatch* pDispatch,
+    const vkroots::VkDeviceDispatch& pDispatch,
     VkDevice device,
     VkSwapchainKHR swapchain,
     const VkAllocationCallbacks* pAllocator)
@@ -359,11 +356,11 @@ public:
             }
         }
 
-        pDispatch->DestroySwapchainKHR(pDispatch->Device, swapchain, pAllocator);
+        pDispatch.DestroySwapchainKHR(pDispatch.Device, swapchain, pAllocator);
     }
 
     static VkResult QueuePresentKHR(
-        const vkroots::VkDeviceDispatch* pDispatch,
+        const vkroots::VkQueueDispatch& pDispatch,
         VkQueue queue,
         const VkPresentInfoKHR* pPresentInfo)
     {
@@ -389,9 +386,9 @@ public:
         auto present = [&](const VkPresentInfoKHR* info) {
 #ifdef VK_EXT_present_timing
             if (layer)
-                return layer->timing.present(pDispatch, queue, info, sc, feedback, timing_fps);
+                return layer->timing.present(pDispatch.pDeviceDispatch, queue, info, sc, feedback, timing_fps);
 #endif
-            return pDispatch->QueuePresentKHR(queue, info);
+            return pDispatch.QueuePresentKHR(queue, info);
         };
         if (!sc)
             return present(pPresentInfo);
@@ -452,13 +449,13 @@ public:
     }
 
     static void GetDeviceQueue(
-        const vkroots::VkDeviceDispatch* pDispatch,
+        const vkroots::VkDeviceDispatch& pDispatch,
         VkDevice device,
         uint32_t queueFamilyIndex,
         uint32_t queueIndex,
         VkQueue* pQueue)
     {
-        pDispatch->GetDeviceQueue(device, queueFamilyIndex, queueIndex, pQueue);
+        pDispatch.GetDeviceQueue(device, queueFamilyIndex, queueIndex, pQueue);
         if (!layer) layer = std::make_unique<Layer>();
         {
             std::lock_guard lock(layer->q_family_mtx);
@@ -466,12 +463,12 @@ public:
         }
     }
 
-    static void GetDeviceQueue2(const vkroots::VkDeviceDispatch* pDispatch,
+    static void GetDeviceQueue2(const vkroots::VkDeviceDispatch& pDispatch,
                                 VkDevice device,
                                 const VkDeviceQueueInfo2* pQueueInfo,
                                 VkQueue* pQueue)
     {
-        pDispatch->GetDeviceQueue2(device, pQueueInfo, pQueue);
+        pDispatch.GetDeviceQueue2(device, pQueueInfo, pQueue);
         if (!layer) layer = std::make_unique<Layer>();
         {
             std::lock_guard lock(layer->q_family_mtx);
@@ -479,10 +476,10 @@ public:
         }
     }
 
-    static void DestroyDevice(const vkroots::VkDeviceDispatch* d, VkDevice device, const VkAllocationCallbacks* pAllocator) {
+    static void DestroyDevice(const vkroots::VkDeviceDispatch& d, VkDevice device, const VkAllocationCallbacks* pAllocator) {
         // Keep the global layer alive when unrelated temporary devices are destroyed.
         const bool destroy_layer = layer && layer->ovl_res && layer->ovl_res->d && layer->ovl_res->d->Device == device;
-        d->DeviceWaitIdle(device);
+        d.DeviceWaitIdle(device);
         if (destroy_layer) {
             auto ipc = layer->ipc;
             // Drop device resources while keeping the ipc connection alive.
@@ -493,7 +490,7 @@ public:
 #ifdef VK_EXT_present_timing
         PresentationTiming::destroy_device(device);
 #endif
-        d->DestroyDevice(device, pAllocator);
+        d.DestroyDevice(device, pAllocator);
     }
 
     template<typename Acquire>
@@ -512,75 +509,26 @@ public:
         return sc->limiter.acquire(interval, timeout, std::forward<Acquire>(driver));
     }
 
-    static VkResult AcquireNextImageKHR(const vkroots::VkDeviceDispatch* d,
+    static VkResult AcquireNextImageKHR(const vkroots::VkDeviceDispatch& d,
                                        VkDevice device, VkSwapchainKHR swapchain,
                                        uint64_t timeout, VkSemaphore semaphore,
                                        VkFence fence, uint32_t* image_index) {
         return acquire_limited(swapchain, timeout, [&](uint64_t remaining) {
-            return d->AcquireNextImageKHR(device, swapchain, remaining,
+            return d.AcquireNextImageKHR(device, swapchain, remaining,
                                           semaphore, fence, image_index);
         });
     }
 
-    static VkResult AcquireNextImage2KHR(const vkroots::VkDeviceDispatch* d,
+    static VkResult AcquireNextImage2KHR(const vkroots::VkDeviceDispatch& d,
                                         VkDevice device, const VkAcquireNextImageInfoKHR* info,
                                         uint32_t* image_index) {
         return acquire_limited(info->swapchain, info->timeout, [&](uint64_t remaining) {
             VkAcquireNextImageInfoKHR limited = *info;
             limited.timeout = remaining;
-            return d->AcquireNextImage2KHR(device, &limited, image_index);
+            return d.AcquireNextImage2KHR(device, &limited, image_index);
         });
     }
 };
-
-#ifdef VK_EXT_present_timing
-static VKAPI_ATTR VkResult VKAPI_CALL set_timing_queue_size(
-    VkDevice device, VkSwapchainKHR swapchain, uint32_t size) {
-    return VkDeviceOverrides::SetSwapchainPresentTimingQueueSizeEXT(
-        vkroots::tables::LookupDeviceDispatch(device), device, swapchain, size);
-}
-
-static VKAPI_ATTR VkResult VKAPI_CALL get_past_presentation_timing(
-    VkDevice device, const VkPastPresentationTimingInfoEXT* info,
-    VkPastPresentationTimingPropertiesEXT* properties) {
-    return VkDeviceOverrides::GetPastPresentationTimingEXT(
-        vkroots::tables::LookupDeviceDispatch(device), device, info, properties);
-}
-
-static PFN_vkVoidFunction timing_entry_point(const char* name) {
-    if (!std::strcmp(name, "vkSetSwapchainPresentTimingQueueSizeEXT"))
-        return reinterpret_cast<PFN_vkVoidFunction>(set_timing_queue_size);
-    if (!std::strcmp(name, "vkGetPastPresentationTimingEXT"))
-        return reinterpret_cast<PFN_vkVoidFunction>(get_past_presentation_timing);
-    return nullptr;
-}
-
-static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL timing_device_proc_addr(VkDevice device, const char* name) {
-    const auto* dispatch = vkroots::tables::LookupDeviceDispatch(device);
-    if (dispatch && dispatch->GetDeviceProcAddr(device, name)) {
-        if (auto entry = timing_entry_point(name))
-            return entry;
-    }
-    if (!std::strcmp(name, "vkGetDeviceProcAddr"))
-        return reinterpret_cast<PFN_vkVoidFunction>(timing_device_proc_addr);
-    return vkroots::GetDeviceProcAddr<VkInstanceOverrides, vkroots::NoOverrides, VkDeviceOverrides>(device, name);
-}
-
-static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL timing_instance_proc_addr(VkInstance instance, const char* name) {
-    if (instance) {
-        const auto* dispatch = vkroots::tables::LookupInstanceDispatch(instance);
-        if (dispatch && dispatch->GetInstanceProcAddr(instance, name)) {
-            if (auto entry = timing_entry_point(name))
-                return entry;
-        }
-        if (!std::strcmp(name, "vkGetDeviceProcAddr"))
-            return reinterpret_cast<PFN_vkVoidFunction>(timing_device_proc_addr);
-        if (!std::strcmp(name, "vkGetInstanceProcAddr"))
-            return reinterpret_cast<PFN_vkVoidFunction>(timing_instance_proc_addr);
-    }
-    return vkroots::GetInstanceProcAddr<VkInstanceOverrides, vkroots::NoOverrides, VkDeviceOverrides>(instance, name);
-}
-#endif
 
 // An empty override type keeps vkroots' loader/dispatch plumbing enabled
 // without intercepting application calls. NoOverrides disables that plumbing.
@@ -591,17 +539,10 @@ vkNegotiateLoaderLayerInterfaceVersion(VkNegotiateLayerInterface* version)
 {
     if (IPCClient::should_disable())
         return vkroots::NegotiateLoaderLayerInterfaceVersion<
-            ForwardingOverrides, vkroots::NoOverrides, ForwardingOverrides>(version);
+            ForwardingOverrides, ForwardingOverrides>(version);
 
-    const auto result = vkroots::NegotiateLoaderLayerInterfaceVersion<
-        VkInstanceOverrides, vkroots::NoOverrides, VkDeviceOverrides>(version);
-#ifdef VK_EXT_present_timing
-    if (result == VK_SUCCESS) {
-        version->pfnGetInstanceProcAddr = timing_instance_proc_addr;
-        version->pfnGetDeviceProcAddr = timing_device_proc_addr;
-    }
-#endif
-    return result;
+    return vkroots::NegotiateLoaderLayerInterfaceVersion<
+        VkInstanceOverrides, VkDeviceOverrides>(version);
 }
 
 void Layer::init_overlay_resources(const VkSwapchainCreateInfoKHR* pCreateInfo, const vkroots::VkDeviceDispatch* pDispatch, uint32_t image_count) {

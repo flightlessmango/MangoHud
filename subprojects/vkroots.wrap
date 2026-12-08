@@ -1,9 +1,8 @@
 [wrap-git]
 directory = vkroots
 url = https://github.com/Joshua-Ashton/vkroots.git
-revision = 5106d8a0df95de66cc58dc1ea37e69c99afc9540
+revision = 20733b938267dcac60f6ac105dbb757f9cc8df9c
 depth = 1
 patch_directory = vkroots
-# TODO: Advance the revision and drop the shared-lock backport.
 # Queue flags fix pending upstream: https://github.com/misyltoad/vkroots/pull/17
-diff_files = vkroots-shared-lock.patch, vkroots-queue-flags.patch
+diff_files = vkroots-queue-flags.patch, vkroots-inline.patch
