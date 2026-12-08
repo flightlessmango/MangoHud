@@ -7,7 +7,9 @@
 #include "vulkan_ctx.h"
 #include "../ipc/client.h"
 #include "../server/server.h"
+#include "../utils/mesa/os_time.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <iterator>
 #include <mutex>
@@ -208,7 +210,10 @@ bool Renderer::apply_method(ExportMethod method)
         std::lock_guard lock(frame_m);
         frame_queue.clear();
     }
-    next->generation = client->buffer_generation.fetch_add(1, std::memory_order_relaxed) + 1;
+    const auto generation = std::max<uint64_t>(os_time_get_nano(),
+        client->buffer_generation.load(std::memory_order_relaxed) + 1);
+    client->buffer_generation.store(generation, std::memory_order_relaxed);
+    next->generation = generation;
     resources = std::move(next);
     if (hidden && !hide_hud())
         return false;
