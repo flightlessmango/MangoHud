@@ -214,12 +214,20 @@ bool ImGuiCtx::draw(uint32_t w, uint32_t h, Resolution& size, BufferSet* buf, Ba
     std::string font_path;
     bool use_position_preset = false;
     HudPosition position_preset = HudPosition::TopLeft;
+    float offset_x = 0.0f;
+    float offset_y = 0.0f;
+    float margin_x = 10.0f;
+    float margin_y = 10.0f;
     {
         std::lock_guard lock(hud_m);
         windows = hud->windows;
         font_path = hud->font;
         use_position_preset = hud->use_position_preset;
         position_preset = hud->position_preset;
+        offset_x = hud->offset_x;
+        offset_y = hud->offset_y;
+        margin_x = hud->margin_x;
+        margin_y = hud->margin_y;
     }
     ImGui::SetCurrentContext(imgui);
     ImPlot::SetCurrentContext(implot);
@@ -248,8 +256,10 @@ bool ImGuiCtx::draw(uint32_t w, uint32_t h, Resolution& size, BufferSet* buf, Ba
     }
 
     if (use_position_preset && windows.size() == 2) {
-        constexpr float Mx = 10.0f;
-        constexpr float My = 10.0f;
+        const float Mx = margin_x > 0.0f ? margin_x : 10.0f;
+        const float My = margin_y > 0.0f ? margin_y : 10.0f;
+        const float ox = offset_x;
+        const float oy = offset_y;
         constexpr float G = 12.0f;
         const float fw = static_cast<float>(w);
         const float fh = static_cast<float>(h);
@@ -258,47 +268,47 @@ bool ImGuiCtx::draw(uint32_t w, uint32_t h, Resolution& size, BufferSet* buf, Ba
         const float Aw = static_cast<float>(draw_infos[1].width);
         const float Ah = static_cast<float>(draw_infos[1].height);
 
-        float Ax = Mx, Ay = My;
-        float Bx = Mx, By = My;
+        float Ax = Mx + ox, Ay = My + oy;
+        float Bx = Mx + ox, By = My + oy;
 
         switch (position_preset) {
         case HudPosition::TopLeft:
         case HudPosition::TopCenter:
-            Ax = Mx;
-            Ay = My;
+            Ax = Mx + ox;
+            Ay = My + oy;
             Bx = Ax + Aw + G;
-            By = My;
+            By = My + oy;
             break;
         case HudPosition::TopRight:
-            Ax = std::max(Mx, fw - Mx - Aw);
-            Ay = My;
+            Ax = std::max(Mx, fw - Mx - Aw + ox);
+            Ay = My + oy;
             Bx = std::max(Mx, Ax - G - Bw);
-            By = My;
+            By = My + oy;
             break;
         case HudPosition::BottomLeft:
         case HudPosition::BottomCenter:
-            Ax = Mx;
-            Ay = std::max(My, fh - My - Ah);
+            Ax = Mx + ox;
+            Ay = std::max(My, fh - My - Ah + oy);
             Bx = Ax + Aw + G;
-            By = std::max(My, fh - My - Bh);
+            By = std::max(My, fh - My - Bh + oy);
             break;
         case HudPosition::BottomRight:
-            Ax = std::max(Mx, fw - Mx - Aw);
-            Ay = std::max(My, fh - My - Ah);
+            Ax = std::max(Mx, fw - Mx - Aw + ox);
+            Ay = std::max(My, fh - My - Ah + oy);
             Bx = std::max(Mx, Ax - G - Bw);
-            By = std::max(My, fh - My - Bh);
+            By = std::max(My, fh - My - Bh + oy);
             break;
         case HudPosition::MiddleLeft:
-            Ax = Mx;
-            Ay = std::max(My, (fh - Ah) * 0.5f);
+            Ax = Mx + ox;
+            Ay = std::max(My, (fh - Ah) * 0.5f + oy);
             Bx = Ax + Aw + G;
-            By = std::max(My, (fh - Bh) * 0.5f);
+            By = std::max(My, (fh - Bh) * 0.5f + oy);
             break;
         case HudPosition::MiddleRight:
-            Ax = std::max(Mx, fw - Mx - Aw);
-            Ay = std::max(My, (fh - Ah) * 0.5f);
+            Ax = std::max(Mx, fw - Mx - Aw + ox);
+            Ay = std::max(My, (fh - Ah) * 0.5f + oy);
             Bx = std::max(Mx, Ax - G - Bw);
-            By = std::max(My, (fh - Bh) * 0.5f);
+            By = std::max(My, (fh - Bh) * 0.5f + oy);
             break;
         case HudPosition::Count:
             break;
@@ -306,30 +316,33 @@ bool ImGuiCtx::draw(uint32_t w, uint32_t h, Resolution& size, BufferSet* buf, Ba
         windows[1].position = {Ax, Ay};
         windows[0].position = {Bx, By};
     } else if (use_position_preset && windows.size() == 1) {
-        constexpr float margin = 10.0f;
-        float px = margin;
-        float py = margin;
+        const float Mx = margin_x > 0.0f ? margin_x : 10.0f;
+        const float My = margin_y > 0.0f ? margin_y : 10.0f;
+        const float ox = offset_x;
+        const float oy = offset_y;
+        float px = Mx + ox;
+        float py = My + oy;
         const float fw = static_cast<float>(w);
         const float fh = static_cast<float>(h);
         const float fww = static_cast<float>(draw_infos[0].width);
         const float fwh = static_cast<float>(draw_infos[0].height);
         switch (position_preset) {
         case HudPosition::TopLeft:
-            px = margin; py = margin; break;
+            px = Mx + ox; py = My + oy; break;
         case HudPosition::TopCenter:
-            px = std::max(margin, (fw - fww) * 0.5f); py = margin; break;
+            px = std::max(Mx, (fw - fww) * 0.5f + ox); py = My + oy; break;
         case HudPosition::TopRight:
-            px = std::max(margin, fw - fww - margin); py = margin; break;
+            px = std::max(Mx, fw - fww - Mx + ox); py = My + oy; break;
         case HudPosition::MiddleLeft:
-            px = margin; py = std::max(margin, (fh - fwh) * 0.5f); break;
+            px = Mx + ox; py = std::max(My, (fh - fwh) * 0.5f + oy); break;
         case HudPosition::MiddleRight:
-            px = std::max(margin, fw - fww - margin); py = std::max(margin, (fh - fwh) * 0.5f); break;
+            px = std::max(Mx, fw - fww - Mx + ox); py = std::max(My, (fh - fwh) * 0.5f + oy); break;
         case HudPosition::BottomLeft:
-            px = margin; py = std::max(margin, fh - fwh - margin); break;
+            px = Mx + ox; py = std::max(My, fh - fwh - My + oy); break;
         case HudPosition::BottomCenter:
-            px = std::max(margin, (fw - fww) * 0.5f); py = std::max(margin, fh - fwh - margin); break;
+            px = std::max(Mx, (fw - fww) * 0.5f + ox); py = std::max(My, fh - fwh - My + oy); break;
         case HudPosition::BottomRight:
-            px = std::max(margin, fw - fww - margin); py = std::max(margin, fh - fwh - margin); break;
+            px = std::max(Mx, fw - fww - Mx + ox); py = std::max(My, fh - fwh - My + oy); break;
         case HudPosition::Count:
             break;
         }

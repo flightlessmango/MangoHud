@@ -1280,6 +1280,10 @@ void Metrics::populate_tables(const std::vector<std::shared_ptr<Client>>& client
         out.font = cfg->get<std::string>("font");
         out.use_position_preset = pos_preset.has_value();
         out.position_preset = pos_preset.value_or(HudPosition::TopLeft);
+        out.offset_x = static_cast<float>(cfg->get<double>("offset_x"));
+        out.offset_y = static_cast<float>(cfg->get<double>("offset_y"));
+        out.margin_x = static_cast<float>(cfg->get<double>("margin_x"));
+        out.margin_y = static_cast<float>(cfg->get<double>("margin_y"));
         out.windows.clear();
         out.windows.reserve(local.windows.size());
 

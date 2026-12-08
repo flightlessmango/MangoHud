@@ -163,6 +163,10 @@ struct HudConfig {
     std::string font = "default";
     bool use_position_preset = false;
     HudPosition position_preset = HudPosition::TopLeft;
+    float offset_x = 0.0f;
+    float offset_y = 0.0f;
+    float margin_x = 10.0f;
+    float margin_y = 10.0f;
     std::vector<HudWindow> windows;
 
     HudConfig() {
