@@ -768,25 +768,27 @@ std::shared_ptr<shm_buffer> Wayland::present(const std::shared_ptr<surface_data>
             const int max_y = std::max(0, logical_h - dst_height);
             int sub_x = 0;
             int sub_y = 0;
-            switch (ipc->hud_position()) {
-            case HudPosition::TopLeft:
-                break;
-            case HudPosition::TopCenter:
-                sub_x = max_x / 2; break;
-            case HudPosition::TopRight:
-                sub_x = max_x; break;
-            case HudPosition::MiddleLeft:
-                sub_y = max_y / 2; break;
-            case HudPosition::MiddleRight:
-                sub_x = max_x; sub_y = max_y / 2; break;
-            case HudPosition::BottomLeft:
-                sub_y = max_y; break;
-            case HudPosition::BottomCenter:
-                sub_x = max_x / 2; sub_y = max_y; break;
-            case HudPosition::BottomRight:
-                sub_x = max_x; sub_y = max_y; break;
-            case HudPosition::Count:
-                break;
+            if (dst_width < logical_w || dst_height < logical_h) {
+                switch (ipc->hud_position()) {
+                case HudPosition::TopLeft:
+                    break;
+                case HudPosition::TopCenter:
+                    sub_x = max_x / 2; break;
+                case HudPosition::TopRight:
+                    sub_x = max_x; break;
+                case HudPosition::MiddleLeft:
+                    sub_y = max_y / 2; break;
+                case HudPosition::MiddleRight:
+                    sub_x = max_x; sub_y = max_y / 2; break;
+                case HudPosition::BottomLeft:
+                    sub_y = max_y; break;
+                case HudPosition::BottomCenter:
+                    sub_x = max_x / 2; sub_y = max_y; break;
+                case HudPosition::BottomRight:
+                    sub_x = max_x; sub_y = max_y; break;
+                case HudPosition::Count:
+                    break;
+                }
             }
             if (sub_x != surf_data->last_sub_x || sub_y != surf_data->last_sub_y) {
                 wl_subsurface_set_position(surf_data->sub_surf, sub_x, sub_y);

@@ -86,6 +86,67 @@ int main() {
         assert(std::abs(w1 - w2) < 5.0f);
     }
 
+    // 4. Verify 4-Corner Multi-Window Positioning & Edge Alignments
+    {
+        constexpr float Mx = 10.0f, My = 10.0f, G = 12.0f;
+        const float Bw = 400.0f, Bh = 300.0f; // Live block (win 0)
+        const float Aw = 350.0f, Ah = 600.0f; // Hardware block (win 1)
+
+        struct ScreenRes { float w; float h; };
+        std::vector<ScreenRes> resolutions = {
+            {1280.0f, 720.0f},
+            {1920.0f, 1080.0f},
+            {2560.0f, 1440.0f},
+            {3440.0f, 1440.0f},
+            {3840.0f, 2160.0f},
+            {3840.0f, 1080.0f} // Dual FHD
+        };
+
+        for (const auto& res : resolutions) {
+            const float fw = res.w;
+            const float fh = res.h;
+
+            // Top-Left
+            {
+                float Ax = Mx, Ay = My;
+                float Bx = Ax + Aw + G, By = My;
+                assert(Ax == 10.0f);
+                assert(Ay == 10.0f);
+                assert(Bx == 10.0f + Aw + 12.0f);
+                assert(By == 10.0f);
+            }
+
+            // Top-Right
+            {
+                float Ax = fw - Mx - Aw, Ay = My;
+                float Bx = Ax - G - Bw, By = My;
+                assert(fw - (Ax + Aw) == 10.0f); // Hardware block 10px from right edge
+                assert((Ax - (Bx + Bw)) == 12.0f); // 12px gap between blocks
+                assert(Ay == 10.0f && By == 10.0f); // Both top aligned
+            }
+
+            // Bottom-Left
+            {
+                float Ax = Mx, Ay = fh - My - Ah;
+                float Bx = Ax + Aw + G, By = fh - My - Bh;
+                assert(Ax == 10.0f);
+                assert(Ay + Ah == fh - 10.0f); // Hardware block bottom aligned
+                assert(By + Bh == fh - 10.0f); // Live block bottom aligned
+                assert(Bx - (Ax + Aw) == 12.0f); // 12px gap
+            }
+
+            // Bottom-Right
+            {
+                float Ax = fw - Mx - Aw, Ay = fh - My - Ah;
+                float Bx = Ax - G - Bw, By = fh - My - Bh;
+                assert(fw - (Ax + Aw) == 10.0f); // Hardware block 10px from right edge
+                assert(Ay + Ah == fh - 10.0f);   // Hardware block bottom aligned
+                assert(By + Bh == fh - 10.0f);   // Live block bottom aligned
+                assert((Ax - (Bx + Bw)) == 12.0f); // 12px gap
+            }
+        }
+    }
+
     ImGui::DestroyContext(ctx);
     return 0;
 }

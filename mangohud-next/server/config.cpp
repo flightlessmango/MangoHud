@@ -475,11 +475,16 @@ std::string Config::cycle_hud_position() {
         if (const auto* s = std::get_if<std::string>(&it->second))
             cur = *s;
     }
-    const auto parsed = parse_hud_position_name(cur);
-    const uint32_t next_idx = parsed
-        ? (static_cast<uint32_t>(*parsed) + 1) % static_cast<uint32_t>(HudPosition::Count)
-        : static_cast<uint32_t>(HudPosition::TopCenter);
-    const std::string next_name = hud_position_to_string(static_cast<HudPosition>(next_idx));
+    std::string next_name;
+    if (cur == "top-left") {
+        next_name = "top-right";
+    } else if (cur == "top-right") {
+        next_name = "bottom-right";
+    } else if (cur == "bottom-right") {
+        next_name = "bottom-left";
+    } else {
+        next_name = "top-left";
+    }
     options_["hud_position"] = next_name;
     return next_name;
 }

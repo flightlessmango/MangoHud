@@ -77,6 +77,8 @@ hud_table:
         assert(cfg.get<std::string>("hotkey_toggle_hud") == "Shift_R+F10");
         assert(cfg.get<std::string>("log_directory") == "~/mangohud-test-logs");
         assert(cfg.get<int>("log_duration_s") == 30);
+        assert(cfg.cycle_hud_position() == "bottom-left");
+        assert(cfg.configured_hud_position() == HudPosition::BottomLeft);
         assert(cfg.cycle_hud_position() == "top-left");
         assert(cfg.configured_hud_position() == HudPosition::TopLeft);
         assert(cfg.bump_reset_token("sensor_stats_reset_token") == 1);
