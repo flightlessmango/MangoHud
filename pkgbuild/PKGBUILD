@@ -1,7 +1,7 @@
 # Maintainer: Simon Hallsten <flightlessmangoyt@gmail.com>
 
 pkgname=('mangohud' 'lib32-mangohud')
-pkgver=0.8.5.rc1.r28.g1d4c2686
+pkgver=0.8.5.rc1.r43.gb019fd1b
 pkgrel=1
 pkgdesc="Vulkan and OpenGL overlay to display performance information"
 arch=('x86_64')
@@ -18,7 +18,7 @@ source=(
         "spdlog_1.14.1-1_patch.zip::https://wrapdb.mesonbuild.com/v2/spdlog_1.14.1-1/get_patch"
         "vulkan-headers-1.4.346.tar.gz::https://github.com/KhronosGroup/Vulkan-Headers/archive/v1.4.346.tar.gz"
         "vulkan-utility-libraries-1.4.346.tar.gz::https://github.com/KhronosGroup/Vulkan-Utility-Libraries/archive/v1.4.346.tar.gz"
-        "vkroots::git+https://github.com/Joshua-Ashton/vkroots.git#commit=5106d8a0df95de66cc58dc1ea37e69c99afc9540"
+        "vkroots::git+https://github.com/Joshua-Ashton/vkroots.git#commit=20733b938267dcac60f6ac105dbb757f9cc8df9c"
         "vk-bootstrap::git+https://github.com/charles-lunarg/vk-bootstrap.git#tag=v1.4.328"
         "implot-0.17.tar.gz::https://github.com/epezent/implot/archive/refs/tags/v0.17.tar.gz"
         "wlr-protocols-bf4fc79abc359eea5a0edec0ac6d4a2b2955f82a.tar.gz::https://gitlab.freedesktop.org/wlroots/wlr-protocols/-/archive/bf4fc79abc359eea5a0edec0ac6d4a2b2955f82a/wlr-protocols-bf4fc79abc359eea5a0edec0ac6d4a2b2955f82a.tar.gz"
@@ -66,8 +66,8 @@ prepare() {
     "basu::"
   )
   local -a diff_files=(
-    "vkroots::vkroots-shared-lock.patch"
     "vkroots::vkroots-queue-flags.patch"
+    "vkroots::vkroots-inline.patch"
     "basu::basu-no-install.patch"
   )
   local _subproject _patch
