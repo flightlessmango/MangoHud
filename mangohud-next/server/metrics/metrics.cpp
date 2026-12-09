@@ -226,6 +226,7 @@ void Metrics::update_client() {
             metrics["ENGINE_NAME"] = {engine_name(client->pEngineName)};
             metrics["VULKAN_DRIVER"] = {client->vulkanDriver};
             metrics["HDR"] = {client->hdr.status()};
+            metrics["ANTI_LAG"] = {client->anti_lag_status == 1 ? "ON" : "OFF"};
             metrics["FOCUSED"] = {client->focused() ? "true" : "false"};
             metrics["FOCUSED_SEATS"] = {join_strings(client->focused_seats, ",")};
             if (client->resolutionWidth && client->resolutionHeight)

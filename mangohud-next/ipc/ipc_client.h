@@ -94,6 +94,7 @@ public:
     }
 
     std::atomic<bool> x11_focused{false};
+    std::atomic<int32_t> anti_lag_status{-1};
 
     bool set_focused_seats(std::vector<std::string> seats) {
         std::lock_guard lock(focused_seats_mtx);

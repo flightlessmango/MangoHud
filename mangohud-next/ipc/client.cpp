@@ -483,8 +483,9 @@ int Client::frame_samples(sd_bus_message* m, void* userdata, sd_bus_error* ret_e
 
     int x11_focused = 0;
     int32_t hdr_status = -1;
-    int r = sd_bus_message_read(m, "bi", &x11_focused, &hdr_status);
-    if (r <= 0 || hdr_status < -1 || hdr_status > 1) {
+    int32_t anti_lag_status = -1;
+    int r = sd_bus_message_read(m, "bii", &x11_focused, &hdr_status, &anti_lag_status);
+    if (r <= 0 || hdr_status < -1 || hdr_status > 1 || anti_lag_status < -1 || anti_lag_status > 1) {
         SPDLOG_ERROR("frame_samples: invalid focus or HDR status ({})", r);
         return r < 0 ? r : -EINVAL;
     }
@@ -524,6 +525,7 @@ int Client::frame_samples(sd_bus_message* m, void* userdata, sd_bus_error* ret_e
     self->focused_seats = std::move(focused_seats);
     self->x11_focused = x11_focused;
     self->hdr = HDR{static_cast<HDR::State>(hdr_status)};
+    self->anti_lag_status = anti_lag_status;
     for (;;) {
         uint8_t type_raw = 0;
         uint64_t seq = 0, t_ns = 0;

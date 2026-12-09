@@ -235,6 +235,29 @@ static HDR::State surface_hdr_status(VkColorSpaceKHR colorspace, VkSurfaceKHR su
 
 class VkDeviceOverrides {
 public:
+#ifdef VK_AMD_anti_lag
+    static void AntiLagUpdateAMD(const vkroots::VkDeviceDispatch& dispatch, VkDevice device, const VkAntiLagDataAMD* data)
+    {
+        if (!layer) layer = std::make_unique<Layer>();
+        layer->ipc->anti_lag_status.store(data->mode == VK_ANTI_LAG_MODE_ON_AMD ? 1 :
+                                      data->mode == VK_ANTI_LAG_MODE_OFF_AMD ? 0 : -1);
+        dispatch.AntiLagUpdateAMD(device, data);
+    }
+#endif
+
+#ifdef VK_NV_low_latency2
+    static VkResult SetLatencySleepModeNV(const vkroots::VkDeviceDispatch& dispatch, VkDevice device,
+                                         VkSwapchainKHR swapchain, const VkLatencySleepModeInfoNV* info)
+    {
+        const auto result = dispatch.SetLatencySleepModeNV(device, swapchain, info);
+        if (result == VK_SUCCESS) {
+            if (!layer) layer = std::make_unique<Layer>();
+            layer->ipc->anti_lag_status.store(info && info->lowLatencyMode ? 1 : 0);
+        }
+        return result;
+    }
+#endif
+
 #ifdef VK_EXT_present_timing
     static VkResult SetSwapchainPresentTimingQueueSizeEXT(
         const vkroots::VkDeviceDispatch& dispatch, VkDevice device,

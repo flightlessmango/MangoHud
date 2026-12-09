@@ -172,6 +172,7 @@ public:
     uint32_t resolutionWidth = 0;
     uint32_t resolutionHeight = 0;
     HDR hdr;
+    int32_t anti_lag_status = -1;
     std::vector<std::string> focused_seats;
     bool x11_focused = false;
     std::string wayland_display;
