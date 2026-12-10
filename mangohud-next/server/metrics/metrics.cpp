@@ -163,6 +163,7 @@ void Metrics::update() {
             }
         }
 
+        cpu.set_custom_temp_sensor(cfg->get<std::string>("cpu_sensor"));
         cpu.poll();
         auto cpu_metrics = cpu.get_info();
         new_metrics["CPU"]["LOAD"] = {cpu_metrics.load, "%"};
