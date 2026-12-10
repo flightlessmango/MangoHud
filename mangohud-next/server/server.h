@@ -20,7 +20,7 @@ public:
     std::shared_ptr<Config> config;
     std::unique_ptr<Metrics> metrics;
 
-    explicit MangoHudServer(bool stop_on_idle = false) {
+    explicit MangoHudServer(CPU& cpu, bool stop_on_idle = false) {
         auto name = std::string("\x1b[38;2;173;100;193m") + "MANGOHUD" + "\x1b[0m" +
                     " " +
                     "\x1b[38;2;46;151;203m" + std::string("SERVER") + "\x1b[0m";
@@ -37,7 +37,7 @@ public:
         config  = std::make_shared<Config>();
         config->maybe_reload_config();
         ipc     = std::make_unique<IPCServer>(this);
-        metrics = std::make_unique<Metrics>(*ipc, config);
+        metrics = std::make_unique<Metrics>(*ipc, config, cpu);
         ipc->start();
         loop(stop_on_idle);
     }

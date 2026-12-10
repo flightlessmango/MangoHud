@@ -42,6 +42,7 @@ vulkan_layer = shared_library(
                    dependency('gl'),
                    vkbootstrap_dep,
                    dep_vulkan_utility_libraries],
+    gnu_symbol_visibility: 'hidden',
     cpp_args: vulkan_wsi_args + ['-DVK_USE_PLATFORM_XCB_KHR'],
     include_directories: inc_common,
     install: true,

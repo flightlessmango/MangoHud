@@ -46,8 +46,10 @@ VkResult PresentationTiming::create_device(
         has_extension(VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME)) {
         VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
         features.pNext = &timing;
-        if (dispatch->GetPhysicalDeviceFeatures2)
-            dispatch->GetPhysicalDeviceFeatures2(physicalDevice, &features);
+        auto get_core_features = reinterpret_cast<PFN_vkGetPhysicalDeviceFeatures2>(
+            dispatch->GetInstanceProcAddr(dispatch->Instance, "vkGetPhysicalDeviceFeatures2"));
+        if (get_core_features)
+            get_core_features(physicalDevice, &features);
         else {
             auto get_features = reinterpret_cast<PFN_vkGetPhysicalDeviceFeatures2KHR>(
                 dispatch->GetInstanceProcAddr(dispatch->Instance, "vkGetPhysicalDeviceFeatures2KHR"));
@@ -139,7 +141,9 @@ swapchain_timing_config PresentationTiming::prepare_swapchain(
     }
     constexpr VkPresentStageFlagsEXT requested_stages = VK_PRESENT_STAGE_QUEUE_OPERATIONS_END_BIT_EXT |
                                                        VK_PRESENT_STAGE_IMAGE_FIRST_PIXEL_OUT_BIT_EXT;
-    auto get_caps = pDispatch->pPhysicalDeviceDispatch->pInstanceDispatch->GetPhysicalDeviceSurfaceCapabilities2KHR;
+    const auto* instance_dispatch = pDispatch->pPhysicalDeviceDispatch->pInstanceDispatch;
+    auto get_caps = reinterpret_cast<PFN_vkGetPhysicalDeviceSurfaceCapabilities2KHR>(
+        instance_dispatch->GetInstanceProcAddr(instance_dispatch->Instance, "vkGetPhysicalDeviceSurfaceCapabilities2KHR"));
     if (config.enabled && get_caps) {
         VkPhysicalDeviceSurfaceInfo2KHR surface_info{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SURFACE_INFO_2_KHR};
         surface_info.surface = create_info.surface;

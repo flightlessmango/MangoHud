@@ -1,4 +1,5 @@
 #pragma once
+#include "work_signal.h"
 #include <array>
 #include <deque>
 #include "imgui.h"
@@ -93,6 +94,7 @@ public:
     }
 
     std::atomic<bool> x11_focused{false};
+    std::atomic<int32_t> anti_lag_status{-1};
 
     bool set_focused_seats(std::vector<std::string> seats) {
         std::lock_guard lock(focused_seats_mtx);
@@ -179,6 +181,7 @@ private:
     int socket_fd = -1;
     std::shared_ptr<spdlog::logger> logger;
     std::deque<ready_frame> frame_queue;
+    WorkSignal work_signal;
     std::mutex work_mtx;
     std::queue<std::packaged_task<void()>> work_q;
     bool bus_failed = false;
@@ -209,7 +212,7 @@ private:
             std::lock_guard<std::mutex> lock(work_mtx);
             work_q.emplace(std::forward<F>(fn));
         }
-
+        work_signal.notify();
     }
 };
 

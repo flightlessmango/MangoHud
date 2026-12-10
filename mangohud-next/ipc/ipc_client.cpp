@@ -322,7 +322,7 @@ void IPCClient::run_bus() {
         const auto remaining = next_flush - Clock::now();
         const auto timeout = std::max<int64_t>(0,
             std::chrono::ceil<std::chrono::microseconds>(remaining).count());
-        r = sd_bus_wait(bus, static_cast<uint64_t>(timeout));
+        r = work_signal.wait(bus, static_cast<uint64_t>(timeout));
         if (r < 0 && r != -EINTR) {
             if (!quit.load())
                 SPDLOG_ERROR("IPC wait failed: {}", strerror(-r));
@@ -508,8 +508,8 @@ int IPCClient::push_queue() {
         }
 
         // TODO: Separate focus and HDR status updates from frame samples to keep frame messages lightweight.
-        r = sd_bus_message_append(m, "bi", static_cast<int>(x11_focused.load()),
-                                  static_cast<int32_t>(hdr_status.load()));
+        r = sd_bus_message_append(m, "bii", static_cast<int>(x11_focused.load()),
+                                  static_cast<int32_t>(hdr_status.load()), anti_lag_status.load());
         if (r < 0) {
             SPDLOG_ERROR("push_queue: append focus and HDR status {} ({})", r, strerror(-r));
             sd_bus_message_unref(m);

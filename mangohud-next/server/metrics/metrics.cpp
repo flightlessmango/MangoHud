@@ -114,7 +114,7 @@ static std::string metrics_to_json(const MetricTable::mapped_type& metrics) {
     return out;
 }
 
-Metrics::Metrics(IPCServer& ipc, std::shared_ptr<Config> cfg_) : cfg(cfg_), ipc(ipc) {
+Metrics::Metrics(IPCServer& ipc, std::shared_ptr<Config> cfg_, CPU& cpu_) : cfg(cfg_), ipc(ipc), cpu(cpu_) {
     client_thread     = std::thread(&Metrics::update_client, this);
     pthread_setname_np(client_thread.native_handle(), "update_client");
     thread            = std::thread(&Metrics::update, this);
@@ -163,6 +163,7 @@ void Metrics::update() {
             }
         }
 
+        cpu.set_custom_temp_sensor(cfg->get<std::string>("cpu_sensor"));
         cpu.poll();
         auto cpu_metrics = cpu.get_info();
         new_metrics["CPU"]["LOAD"] = {cpu_metrics.load, "%"};
@@ -195,6 +196,9 @@ void Metrics::update() {
         for (auto& [k, v] : ram_metrics)
             new_metrics["RAM"][to_uppercase(k)] = {v, "GiB"};
 
+        if (auto ram_temp = get_ram_temp())
+            new_metrics["RAM"]["TEMP"] = {*ram_temp, "°C"};
+
         {
             std::lock_guard lock(m);
             new_metrics.swap(metrics);
@@ -226,6 +230,7 @@ void Metrics::update_client() {
             metrics["ENGINE_NAME"] = {engine_name(client->pEngineName)};
             metrics["VULKAN_DRIVER"] = {client->vulkanDriver};
             metrics["HDR"] = {client->hdr.status()};
+            metrics["ANTI_LAG"] = {client->anti_lag_status == 1 ? "ON" : "OFF"};
             metrics["FOCUSED"] = {client->focused() ? "true" : "false"};
             metrics["FOCUSED_SEATS"] = {join_strings(client->focused_seats, ",")};
             if (client->resolutionWidth && client->resolutionHeight)

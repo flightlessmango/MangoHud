@@ -1,4 +1,5 @@
 #pragma once
+#include "work_signal.h"
 #include <algorithm>
 #include "../render/colors.h"
 #include <cstdint>
@@ -171,6 +172,7 @@ public:
     uint32_t resolutionWidth = 0;
     uint32_t resolutionHeight = 0;
     HDR hdr;
+    int32_t anti_lag_status = -1;
     std::vector<std::string> focused_seats;
     bool x11_focused = false;
     std::string wayland_display;
@@ -218,6 +220,7 @@ private:
     sd_bus_slot* spdlog_slot = nullptr;
     sd_bus_slot* frame_slot = nullptr;
     sd_bus_slot* import_failed_slot = nullptr;
+    WorkSignal work_signal;
     std::mutex work_mtx;
     std::queue<std::packaged_task<void()>> work_q;
     std::shared_ptr<spdlog::logger> logger;
@@ -245,7 +248,7 @@ private:
             std::lock_guard<std::mutex> lock(work_mtx);
             work_q.emplace(std::forward<F>(fn));
         }
-
+        work_signal.notify();
     }
     void wait_on_fences();
 };

@@ -1,5 +1,7 @@
 #include <signal.h>
 #include <cstdint>
+#include <cstdlib>
+#include <cerrno>
 #include <algorithm>
 #include <vector>
 #include <drm/drm_fourcc.h>
@@ -15,6 +17,48 @@
 #include "../server/config.h"
 #include "../server/server.h"
 #include "../server/common/helpers.hpp"
+
+static int open_user_bus(sd_bus** ret) {
+    const char* address = std::getenv("DBUS_SESSION_BUS_ADDRESS");
+    std::string fallback;
+    if (!address) {
+        const char* runtime = std::getenv("XDG_RUNTIME_DIR");
+        if (!runtime)
+            return -ENOENT;
+
+        constexpr char hex[] = "0123456789abcdef";
+        fallback = "unix:path=";
+        for (const unsigned char c : std::string(runtime)) {
+            if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') ||
+                (c >= 'A' && c <= 'Z') || c == '_' || c == '-' || c == '/' || c == '.') {
+                fallback += c;
+            } else {
+                fallback += '%';
+                fallback += hex[c >> 4];
+                fallback += hex[c & 0xf];
+            }
+        }
+        fallback += "/bus";
+        address = fallback.c_str();
+    }
+
+    sd_bus* connection = nullptr;
+    int r = sd_bus_new(&connection);
+    if (r >= 0)
+        r = sd_bus_set_address(connection, address);
+    if (r >= 0)
+        r = sd_bus_set_bus_client(connection, 1);
+    if (r >= 0)
+        r = sd_bus_set_trusted(connection, 1);
+    if (r >= 0)
+        r = sd_bus_start(connection);
+    if (r < 0) {
+        sd_bus_unref(connection);
+        return r;
+    }
+    *ret = connection;
+    return 0;
+}
 
 IPCServer::IPCServer(MangoHudServer* server_) : server(server_) {
     SPDLOG_DEBUG("init IPCServer");
@@ -267,7 +311,7 @@ void IPCServer::dbus_thread() {
         SD_BUS_VTABLE_END
     };
 
-    int r = sd_bus_open_user(&bus);
+    int r = open_user_bus(&bus);
     if (r >= 0)
         r = sd_bus_add_object_vtable(bus, &slot, kObjPath, kIface, vtable, this);
     if (r >= 0)

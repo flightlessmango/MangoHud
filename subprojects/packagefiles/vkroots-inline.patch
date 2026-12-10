@@ -1,0 +1,41 @@
+--- a/vkroots.h
++++ b/vkroots.h
+@@ -369,7 +369,7 @@
+ 
+ }
+ namespace vkroots {
+-  static VkResult implicit_wrap_CreateInstance(const VkInstanceCreateInfo* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkInstance* pInstance);
++  static inline VkResult implicit_wrap_CreateInstance(const VkInstanceCreateInfo* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkInstance* pInstance);
+ 
+   template <typename InstanceOverrides, typename DeviceOverrides>
+   static PFN_vkVoidFunction GetPhysicalDeviceProcAddr(VkInstance instance, const char* name);
+@@ -26060,7 +26060,7 @@
+ 
+ namespace vkroots {
+ 
+-  static VkResult implicit_wrap_CreateInstance(
++  static inline VkResult implicit_wrap_CreateInstance(
+     const VkInstanceCreateInfo*  pCreateInfo,
+     const VkAllocationCallbacks* pAllocator,
+           VkInstance*            pInstance) {
+--- a/gen/inc/vkroots_implicit_createinstance.h
++++ b/gen/inc/vkroots_implicit_createinstance.h
+@@ -1,6 +1,6 @@
+ namespace vkroots {
+ 
+-  static VkResult implicit_wrap_CreateInstance(
++  static inline VkResult implicit_wrap_CreateInstance(
+     const VkInstanceCreateInfo*  pCreateInfo,
+     const VkAllocationCallbacks* pAllocator,
+           VkInstance*            pInstance) {
+--- a/gen/make_vkroots
++++ b/gen/make_vkroots
+@@ -441,7 +441,7 @@
+         write_include(f, "vkroots_forwarders.h")
+         f.write( "namespace vkroots {\n")
+ 
+-        f.write("  static VkResult implicit_wrap_CreateInstance(const VkInstanceCreateInfo* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkInstance* pInstance);\n")
++        f.write("  static inline VkResult implicit_wrap_CreateInstance(const VkInstanceCreateInfo* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkInstance* pInstance);\n")
+ 
+         f.write( "\n")
+         f.write("  template <typename InstanceOverrides, typename DeviceOverrides>\n")
