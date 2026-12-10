@@ -16,7 +16,7 @@ jobs:
     env:
       HAS_RUNNER_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN != '' }}
     outputs:
-      runner: ${{ steps.pick.outputs.result || '["ubuntu-24.04"]' }}
+      runners: ${{ steps.pick.outputs.result || '{"clang":["ubuntu-24.04"],"gcc":["ubuntu-24.04"]}' }}
     steps:
     - uses: actions/github-script@v7
       id: pick
@@ -27,6 +27,7 @@ jobs:
         github-token: ${{ secrets.RUNNER_STATUS_TOKEN || github.token }}
         script: |
           const hosted = ['ubuntu-24.04'];
+          const fallback = { clang: hosted, gcc: hosted };
           try {
             const runners = await github.paginate(
               github.rest.actions.listSelfHostedRunnersForRepo,
@@ -36,17 +37,21 @@ jobs:
             if (process.env.TRIGGERING_ACTOR === 'flightlessmango')
               candidates.unshift(['crz', 'mangohud-local']);
 
+            const available = [];
             for (const [name, label] of candidates) {
               if (runners.some(r =>
                 r.name === name && r.status === 'online' && !r.busy &&
                 r.labels.some(l => l.name === label)
               ))
-                return ['self-hosted', label];
+                available.push(['self-hosted', label]);
             }
-            return hosted;
+            return {
+              clang: available[0] || hosted,
+              gcc: available[1] || hosted
+            };
           } catch (error) {
             core.warning('Runner lookup failed; using GitHub-hosted');
-            return hosted;
+            return fallback;
           }
 
   build-test:
@@ -55,7 +60,7 @@ jobs:
       matrix:
         compiler: [clang, gcc]
         os: [ubuntu-24.04]
-    runs-on: ${{ fromJSON(needs.select-runner.outputs.runner) }}
+    runs-on: ${{ fromJSON(needs.select-runner.outputs.runners)[matrix.compiler] }}
     container: ubuntu:24.04
     env:
       DEBIAN_FRONTEND: noninteractive
