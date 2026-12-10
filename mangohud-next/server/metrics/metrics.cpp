@@ -199,6 +199,12 @@ void Metrics::update() {
         if (auto ram_temp = get_ram_temp())
             new_metrics["RAM"]["TEMP"] = {*ram_temp, "°C"};
 
+        for (const auto& client : clients) {
+            auto& process_metrics = new_gpu_metrics[client->pid]["RAM"];
+            for (auto& [k, v] : get_process_memory(client->pid))
+                process_metrics["PROCESS_" + to_uppercase(k)] = {v, "GiB"};
+        }
+
         {
             std::lock_guard lock(m);
             new_metrics.swap(metrics);
