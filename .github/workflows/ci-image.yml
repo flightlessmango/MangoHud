@@ -1,0 +1,45 @@
+name: Ubuntu build image
+
+on:
+  workflow_call:
+    outputs:
+      image:
+        value: ${{ jobs.prepare-image.outputs.image }}
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: ubuntu-build-image
+
+jobs:
+  prepare-image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      image: ${{ steps.image.outputs.image }}
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        persist-credentials: false
+    - name: 'Check and prepare image'
+      id: image
+      env:
+        GH_TOKEN: ${{ github.token }}
+        PUBLISH: ${{ github.repository == 'flightlessmango/MangoHud' && github.ref == 'refs/heads/master' && github.event_name != 'pull_request' }}
+      run: |
+        image="ghcr.io/flightlessmango/mangohud-ci:latest"
+        if [ "$PUBLISH" = true ]; then
+          export DOCKER_CONFIG=$(mktemp -d)
+          trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker pull "$image" || true
+          tar -c build_deps.sh .github/ci/Dockerfile .github/ci/install-deps.sh |
+            docker build --pull --cache-from "$image" --build-arg BUILDKIT_INLINE_CACHE=1 \
+              --file .github/ci/Dockerfile --tag "$image" -
+          docker push "$image"
+        fi
+        digest=$(docker buildx imagetools inspect "$image" --format '{{json .Manifest.Digest}}' | tr -d '\"')
+        echo "image=${image%:*}@$digest" >> "$GITHUB_OUTPUT"

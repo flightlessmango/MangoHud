@@ -10,12 +10,22 @@ permissions:
   contents: read
 
 jobs:
+  prepare-image:
+    if: ${{ vars.ACT != 'true' }}
+    uses: ./.github/workflows/ci-image.yml
+    permissions:
+      contents: read
+      packages: write
+
   select-runner:
+    needs: prepare-image
+    if: ${{ !cancelled() && (needs.prepare-image.result == 'success' || needs.prepare-image.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
       HAS_RUNNER_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN != '' }}
     outputs:
+      image: ${{ env.ACT == 'true' && 'mangohud-ci:local' || needs.prepare-image.outputs.image }}
       runners: ${{ steps.pick.outputs.result || '{"clang":["ubuntu-24.04"],"gcc":["ubuntu-24.04"]}' }}
     steps:
     - uses: actions/github-script@v7
@@ -56,12 +66,14 @@ jobs:
 
   build-test:
     needs: select-runner
+    if: ${{ !cancelled() && needs.select-runner.result == 'success' }}
     strategy:
       matrix:
         compiler: [clang, gcc]
         os: [ubuntu-24.04]
     runs-on: ${{ fromJSON(needs.select-runner.outputs.runners)[matrix.compiler] }}
-    container: ubuntu:24.04
+    container:
+      image: ${{ needs.select-runner.outputs.image }}
     env:
       DEBIAN_FRONTEND: noninteractive
       TZ: Etc/UTC
@@ -69,30 +81,10 @@ jobs:
       run:
         shell: bash
     steps:
-    - name: 'Install base tools'
-      run: |
-        apt-get update
-        apt-get install -y ca-certificates git sudo python3 python3-pip
     - name: 'Checkout'
       uses: actions/checkout@v7
       with:
         persist-credentials: false
-    - name: 'Install prerequisites'
-      run: |
-        sudo --preserve-env=DEBIAN_FRONTEND,TZ apt-get update
-        source ./build_deps.sh
-        DEPS_NO_I386="$(printf '%s' "$DEPS_DEBIAN" \
-          | tr ',' '\n' \
-          | grep -v ':i386' \
-          | tr '\n' ' ')"
-        sudo --preserve-env=DEBIAN_FRONTEND,TZ apt-get -o Acquire::Queue-Mode=access install -y \
-          $DEPS_NO_I386 \
-          appstream \
-          libcmocka-dev \
-          libglfw3-dev \
-          libxi-dev \
-          sudo \
-          git
     - name: 'Install Meson'
       run: |
         MESON_MIN_VERSION="$(sed -n "s/.*meson_version:[[:space:]]*'>=\([^']*\)'.*/\1/p" meson.build)"
@@ -100,16 +92,14 @@ jobs:
         export PATH="$HOME/.local/bin:$PATH"
         echo "$HOME/.local/bin" >> "$GITHUB_PATH"
         meson --version
-    - name: 'Install clang'
+    - name: 'Select clang'
       if:  ${{ (matrix.compiler == 'clang') }}
       run: |
-          sudo --preserve-env=DEBIAN_FRONTEND,TZ apt-get install -y clang
           echo "CC=clang" >> "$GITHUB_ENV"
           echo "CXX=clang++" >> "$GITHUB_ENV"
-    - name: 'Install gcc'
+    - name: 'Select gcc'
       if:  ${{ (matrix.compiler == 'gcc') }}
       run: |
-          sudo --preserve-env=DEBIAN_FRONTEND,TZ apt-get install -y gcc g++
           echo "CC=gcc" >> "$GITHUB_ENV"
           echo "CXX=g++" >> "$GITHUB_ENV"
     - name: 'Configure'
