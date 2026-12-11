@@ -30,14 +30,33 @@ jobs:
         GH_TOKEN: ${{ github.token }}
         PUBLISH: ${{ github.repository == 'flightlessmango/MangoHud' && github.ref == 'refs/heads/master' && github.event_name != 'pull_request' }}
       run: |
+        if [ "${ACT:-}" = true ]; then
+          image=mangohud-ci:local
+          tar -c build_deps.sh .github/ci/Dockerfile .github/ci/install-deps.sh |
+            docker build --progress=plain --pull --file .github/ci/Dockerfile --tag "$image" -
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
         image="ghcr.io/flightlessmango/mangohud-ci:latest"
         if [ "$PUBLISH" = true ]; then
+          inputs=$(sha256sum build_deps.sh .github/ci/Dockerfile .github/ci/install-deps.sh | sha256sum | cut -d ' ' -f 1)
+          digest=$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}' 2>/dev/null || true)
+          if [ -n "$digest" ]; then
+            published=$(docker buildx imagetools inspect "${image%:*}@$digest" --format '{{json .Image}}' |
+              jq -r '.config.Labels["org.mangohud.ci.inputs"] // empty')
+            if [ "$published" = "$inputs" ]; then
+              echo "Image inputs unchanged; reusing $digest"
+              echo "image=${image%:*}@$digest" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
           export DOCKER_CONFIG=$(mktemp -d)
           trap 'rm -rf "$DOCKER_CONFIG"' EXIT
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker pull "$image" || true
           tar -c build_deps.sh .github/ci/Dockerfile .github/ci/install-deps.sh |
-            docker build --pull --cache-from "$image" --build-arg BUILDKIT_INLINE_CACHE=1 \
+            docker build --progress=plain --pull --cache-from "$image" --build-arg BUILDKIT_INLINE_CACHE=1 \
+              --label "org.mangohud.ci.inputs=$inputs" \
               --file .github/ci/Dockerfile --tag "$image" -
           docker push "$image"
         fi
