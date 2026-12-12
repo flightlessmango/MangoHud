@@ -19,3 +19,4 @@ if get_option('with_server')
   subdir('server')
 endif
 subdir('client')
+subdir('data')
