@@ -1,6 +1,9 @@
 #include <sstream>
 #include <iomanip>
 #include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstring>
 #include <thread>
 #include <condition_variable>
 #include <spdlog/spdlog.h>
@@ -13,6 +16,9 @@
 #include "cpu.h"
 #include "gpu.h"
 #include "hud_elements.h"
+#ifdef __linux__
+#include "sensor_catalog.h"
+#endif
 #include "memory.h"
 #include "timing.hpp"
 #include "fcat.h"
@@ -28,6 +34,7 @@
 #include "net.h"
 #include "fex.h"
 #include "ftrace.h"
+#include <IconsForkAwesome.h>
 
 #ifdef __linux__
 #include <libgen.h>
@@ -49,6 +56,7 @@ double min_frametime, max_frametime;
 bool gpu_metrics_exists = false;
 bool steam_focused = false;
 vector<float> frametime_data(200,0.f);
+size_t frametime_valid_count = 0;
 fcatoverlay fcatstatus;
 std::string drm_dev;
 int current_preset;
@@ -119,6 +127,15 @@ void update_hw_info(const struct overlay_params& params, uint32_t vendorID)
    }
 
 #ifdef __linux__
+   const bool diag_or_extra =
+      real_params->enabled[OVERLAY_PARAM_ENABLED_sensor_diagnostics] ||
+      real_params->enabled[OVERLAY_PARAM_ENABLED_sensor_show_limits] ||
+      real_params->enabled[OVERLAY_PARAM_ENABLED_sensor_show_alarms] ||
+      real_params->enabled[OVERLAY_PARAM_ENABLED_sensor_show_unavailable] ||
+      real_params->enabled[OVERLAY_PARAM_ENABLED_sensor_show_unverified];
+   hardware_sensors::update(real_params->hardware_sensors,
+                            diag_or_extra,
+                            real_params->sensor_avg_window_ms);
    if (real_params->enabled[OVERLAY_PARAM_ENABLED_fan])
       cpuStats.UpdatePlatformFanSpeed();
    if (real_params->enabled[OVERLAY_PARAM_ENABLED_battery])
@@ -229,18 +246,49 @@ void stop_hw_updater()
       hw_update_thread.reset();
 }
 
+static std::atomic<uint64_t> g_stats_reset_seq{0};
+
+static inline bool is_valid_frametime_ms(float ms)
+{
+   return std::isfinite(ms) && ms > 0.0f && ms <= 100000.0f;
+}
+
+static inline void sync_swapchain_reset_state(struct swapchain_stats& sw_stats, uint64_t now)
+{
+   const uint64_t cur_seq = g_stats_reset_seq.load(std::memory_order_acquire);
+   if (sw_stats.reset_seq != cur_seq) {
+      std::memset(sw_stats.frames_stats, 0, sizeof(sw_stats.frames_stats));
+      sw_stats.fps = 0.0;
+      sw_stats.n_frames_since_update = 0;
+      sw_stats.last_fps_update = now;
+      sw_stats.last_present_time = 0;
+      sw_stats.reset_seq = cur_seq;
+   }
+}
+
 void update_hud_info_with_frametime(struct swapchain_stats& sw_stats, const struct overlay_params& params, uint32_t vendorID, uint64_t frametime_ns){
    auto real_params = get_params();
-   uint32_t f_idx = sw_stats.n_frames % ARRAY_SIZE(sw_stats.frames_stats);
    uint64_t now = os_time_get_nano(); /* ns */
+   sync_swapchain_reset_state(sw_stats, now);
+   if (sw_stats.last_fps_update == 0)
+      sw_stats.last_fps_update = now;
+   if (!hw_update_thread) {
+      hw_update_thread = std::make_unique<hw_info_updater>();
+      hw_update_thread->update(&params, vendorID);
+   }
    auto elapsed = now - sw_stats.last_fps_update; /* ns */
    float frametime_ms = frametime_ns / 1000000.f;
+   const bool paused = HUDElements.stats_paused;
+   const bool valid_sample = (frametime_ns > 0) && is_valid_frametime_ms(frametime_ms);
 
-   if (sw_stats.last_present_time) {
-        sw_stats.frames_stats[f_idx].stats[OVERLAY_PLOTS_frame_timing] =
-            frametime_ns;
+   if (valid_sample && !paused) {
+      uint32_t f_idx = sw_stats.n_frames % ARRAY_SIZE(sw_stats.frames_stats);
+      sw_stats.frames_stats[f_idx].stats[OVERLAY_PLOTS_frame_timing] = frametime_ns;
       frametime_data.push_back(frametime_ms);
       frametime_data.erase(frametime_data.begin());
+      frametime_valid_count = std::min(frametime_valid_count + 1, frametime_data.size());
+      sw_stats.n_frames++;
+      sw_stats.n_frames_since_update++;
    }
 #ifdef __linux__
    if (gpus)
@@ -256,21 +304,28 @@ void update_hud_info_with_frametime(struct swapchain_stats& sw_stats, const stru
       FTrace::object->update();
    }
 #endif
-   frametime = frametime_ms;
-   fps = double(1000 / frametime_ms);
-   if (fpsmetrics) fpsmetrics->update(frametime_ms);
+   if (valid_sample && !paused) {
+      frametime = frametime_ms;
+      fps = double(1000.0f / frametime_ms);
+      if (fpsmetrics)
+         fpsmetrics->update(frametime_ms);
+   } else if (!paused && frametime_valid_count == 0) {
+      frametime = 0.f;
+      fps = 0.0;
+   }
 
    if (elapsed >= real_params->fps_sampling_period) {
       if (!hw_update_thread)
          hw_update_thread = std::make_unique<hw_info_updater>();
       hw_update_thread->update(&params, vendorID);
 
-      if (fpsmetrics) fpsmetrics->update_thread();
+      if (fpsmetrics && !paused) fpsmetrics->update_thread();
 #ifdef __linux__
       if (HUDElements.net) HUDElements.net->update();
 #endif
 
-      sw_stats.fps = 1000000000.0 * sw_stats.n_frames_since_update / elapsed;
+      if (sw_stats.n_frames_since_update > 0)
+         sw_stats.fps = 1000000000.0 * sw_stats.n_frames_since_update / elapsed;
 
       if (real_params->enabled[OVERLAY_PARAM_ENABLED_time]) {
          std::time_t t = std::time(nullptr);
@@ -290,32 +345,38 @@ void update_hud_info_with_frametime(struct swapchain_stats& sw_stats, const stru
       sw_stats.last_fps_update = now;
 
    }
-   auto min = std::min_element(frametime_data.begin(), frametime_data.end());
-   auto max = std::max_element(frametime_data.begin(), frametime_data.end());
-   min_frametime = min[0];
-   max_frametime = max[0];
-   // double min_time = UINT64_MAX, max_time = 0;
-   // for (auto& stat : sw_stats.frames_stats ){
-   //    min_time = MIN2(stat.stats[0], min_time);
-   //    max_time = MAX2(stat.stats[0], min_time);
-   // }
-   // min_frametime = min_time / sw_stats.time_dividor;
-   // max_frametime = max_time / sw_stats.time_dividor;
+   if (!paused) {
+      if (frametime_valid_count > 0) {
+         const size_t n = std::min(frametime_valid_count, frametime_data.size());
+         auto begin_it = frametime_data.end() - static_cast<std::ptrdiff_t>(n);
+         auto [min_it, max_it] = std::minmax_element(begin_it, frametime_data.end());
+         min_frametime = *min_it;
+         max_frametime = *max_it;
+      } else {
+         min_frametime = 0.0;
+         max_frametime = 0.0;
+      }
+   }
    if (real_params->log_interval == 0){
       logger->try_log();
    }
 
    sw_stats.last_present_time = now;
-   sw_stats.n_frames++;
-   sw_stats.n_frames_since_update++;
 }
 
 void update_hud_info(struct swapchain_stats& sw_stats, const struct overlay_params& params, uint32_t vendorID){
    uint64_t now = os_time_get_nano(); /* ns */
-   uint64_t frametime_ns = now - sw_stats.last_present_time;
+   sync_swapchain_reset_state(sw_stats, now);
+   uint64_t frametime_ns = sw_stats.last_present_time ? (now - sw_stats.last_present_time) : 0;
    // autostart_log is started from update_hud_info_with_frametime(), so keep updating while it is pending
-   if (!get_params()->no_display || logger->is_active() || (get_params()->autostart_log && !logger->autostart_init))
+   if (!get_params()->no_display || logger->is_active() || (get_params()->autostart_log && !logger->autostart_init)) {
       update_hud_info_with_frametime(sw_stats, params, vendorID, frametime_ns);
+   } else {
+      sw_stats.last_present_time = now;
+      sw_stats.last_fps_update = now;
+      sw_stats.n_frames_since_update = 0;
+      sw_stats.reset_seq = g_stats_reset_seq.load(std::memory_order_acquire);
+   }
 }
 
 float get_time_stat(void *_data, int _idx)
@@ -364,33 +425,56 @@ void position_layer(struct swapchain_stats& data, const struct overlay_params& p
    // Width 0 lets ImGui fit the horizontal HUD to its content
    bool fit_width = real_params->enabled[OVERLAY_PARAM_ENABLED_horizontal] && !real_params->enabled[OVERLAY_PARAM_ENABLED_horizontal_stretch];
    ImGui::SetNextWindowSize(ImVec2(fit_width ? 0.0f : window_size.x, window_size.y), ImGuiCond_Always);
+
+   ImVec2 pos(margin + real_params->offset_x, margin + real_params->offset_y);
+   ImVec2 pivot(0.0f, 0.0f);
    switch (real_params->position) {
    case LAYER_POSITION_TOP_LEFT:
-      ImGui::SetNextWindowPos(ImVec2(margin + real_params->offset_x, margin + real_params->offset_y), ImGuiCond_Always);
+      pos = ImVec2(margin + real_params->offset_x, margin + real_params->offset_y);
+      pivot = ImVec2(0.0f, 0.0f);
       break;
    case LAYER_POSITION_TOP_RIGHT:
-      ImGui::SetNextWindowPos(ImVec2(width - margin + real_params->offset_x, margin + real_params->offset_y), ImGuiCond_Always, ImVec2(1.0f, 0.0f));
+      pos = ImVec2(float(width) - margin - real_params->offset_x, margin + real_params->offset_y);
+      pivot = ImVec2(1.0f, 0.0f);
       break;
    case LAYER_POSITION_MIDDLE_LEFT:
-      ImGui::SetNextWindowPos(ImVec2(margin + params.offset_x, height / 2 - window_size.y / 2 - margin + real_params->offset_y), ImGuiCond_Always);
+      pos = ImVec2(margin + real_params->offset_x, float(height) * 0.5f - window_size.y * 0.5f + real_params->offset_y);
+      pivot = ImVec2(0.0f, 0.0f);
       break;
    case LAYER_POSITION_MIDDLE_RIGHT:
-      ImGui::SetNextWindowPos(ImVec2(width - margin + real_params->offset_x, height / 2 - window_size.y / 2 - margin + real_params->offset_y), ImGuiCond_Always, ImVec2(1.0f, 0.0f));
+      pos = ImVec2(float(width) - margin - real_params->offset_x, float(height) * 0.5f - window_size.y * 0.5f + real_params->offset_y);
+      pivot = ImVec2(1.0f, 0.0f);
       break;
    case LAYER_POSITION_BOTTOM_LEFT:
-      ImGui::SetNextWindowPos(ImVec2(margin +real_params->offset_x, height - window_size.y - margin + real_params->offset_y), ImGuiCond_Always);
+      pos = ImVec2(margin + real_params->offset_x, float(height) - window_size.y - margin - real_params->offset_y);
+      pivot = ImVec2(0.0f, 0.0f);
       break;
    case LAYER_POSITION_BOTTOM_RIGHT:
-      ImGui::SetNextWindowPos(ImVec2(width - margin + real_params->offset_x, height - window_size.y - margin + real_params->offset_y), ImGuiCond_Always, ImVec2(1.0f, 0.0f));
+      pos = ImVec2(float(width) - margin - real_params->offset_x, float(height) - window_size.y - margin - real_params->offset_y);
+      pivot = ImVec2(1.0f, 0.0f);
       break;
    case LAYER_POSITION_TOP_CENTER:
-      ImGui::SetNextWindowPos(ImVec2(width / 2.0f + real_params->offset_x, margin + real_params->offset_y), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
+      pos = ImVec2(float(width) * 0.5f + real_params->offset_x, margin + real_params->offset_y);
+      pivot = ImVec2(0.5f, 0.0f);
       break;
    case LAYER_POSITION_BOTTOM_CENTER:
-      ImGui::SetNextWindowPos(ImVec2(width / 2.0f + real_params->offset_x, height - window_size.y - margin + real_params->offset_y), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
+      pos = ImVec2(float(width) * 0.5f + real_params->offset_x, float(height) - window_size.y - margin - real_params->offset_y);
+      pivot = ImVec2(0.5f, 0.0f);
       break;
    case LAYER_POSITION_COUNT:
       break;
+   }
+
+   if (!fit_width && width > 0 && height > 0 && window_size.x > 0.0f && window_size.y > 0.0f) {
+      float min_x = pos.x - pivot.x * window_size.x;
+      float min_y = pos.y - pivot.y * window_size.y;
+      min_x = std::clamp(min_x, 0.0f, std::max(0.0f, float(width) - window_size.x));
+      min_y = std::clamp(min_y, 0.0f, std::max(0.0f, float(height) - window_size.y));
+      ImGui::SetNextWindowPos(ImVec2(min_x, min_y), ImGuiCond_Always);
+   } else {
+      if (height > 0 && window_size.y > 0.0f)
+         pos.y = std::clamp(pos.y, 0.0f, std::max(0.0f, float(height) - window_size.y));
+      ImGui::SetNextWindowPos(pos, ImGuiCond_Always, pivot);
    }
 }
 
@@ -405,6 +489,15 @@ void RenderOutlinedText(const char* text, ImU32 textColor) {
    ImVec2 pos = window->DC.CursorPos;
 
    ImDrawList* drawList = ImGui::GetWindowDrawList();
+
+   if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_text_shadow]) {
+      ImVec4 shadow_v4 = HUDElements.colors.text_shadow;
+      shadow_v4.w = 0.78f * std::clamp(style.Alpha, 0.0f, 1.0f) * std::clamp(HUDElements.params->alpha, 0.0f, 1.0f);
+      const ImU32 shadowColor = ImGui::ColorConvertFloat4ToU32(shadow_v4);
+      const float shadowOffset = std::max(1.0f, 1.25f * HUDElements.params->font_scale * HUDElements.dpi_scale);
+      drawList->AddText(ImGui::GetFont(), ImGui::GetFontSize(),
+                        ImVec2(pos.x + shadowOffset, pos.y + shadowOffset), shadowColor, text);
+   }
 
    if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_text_outline] && outlineThickness > 0.0f) {
       drawList->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(pos.x - outlineThickness, pos.y), outlineColor, text);
@@ -538,55 +631,38 @@ static void render_benchmark(swapchain_stats& data, const struct overlay_params&
 #endif
    float display_time = std::chrono::duration<float>(now - logger->last_log_end()).count();
    static float display_for = 10.0f;
-   float alpha;
-   if (params.background_alpha != 0){
-      if (display_for >= display_time){
-         alpha = display_time * params.background_alpha;
-         if (alpha >= params.background_alpha){
-            ImGui::SetNextWindowBgAlpha(params.background_alpha);
-         }else{
-            ImGui::SetNextWindowBgAlpha(alpha);
-         }
-      } else {
-         alpha = 6.0 - display_time * params.background_alpha;
-         if (alpha >= params.background_alpha){
-            ImGui::SetNextWindowBgAlpha(params.background_alpha);
-         }else{
-            ImGui::SetNextWindowBgAlpha(alpha);
-         }
-      }
-   } else {
-      if (display_for >= display_time){
-         alpha = display_time * 0.0001;
-         ImGui::SetNextWindowBgAlpha(params.background_alpha);
-      } else {
-         alpha = 6.0 - display_time * 0.0001;
-         ImGui::SetNextWindowBgAlpha(params.background_alpha);
-      }
-   }
+   float fade = (display_for >= display_time)
+      ? std::clamp(display_time, 0.0f, 1.0f)
+      : std::clamp(6.0f - display_time, 0.0f, 1.0f);
+   const float bg_alpha = std::clamp(params.background_alpha, 0.0f, 1.0f) * fade;
+   const float text_alpha = std::clamp(params.alpha, 0.0f, 1.0f) * fade;
+   ImGui::SetNextWindowBgAlpha(bg_alpha);
 
-   ImGui::Begin("Benchmark", &gui_open, ImGuiWindowFlags_NoDecoration);
+   ImGuiWindowFlags bench_flags = ImGuiWindowFlags_NoDecoration;
+   if (bg_alpha <= 0.0f)
+      bench_flags |= ImGuiWindowFlags_NoBackground;
+   ImGui::Begin("Benchmark", &gui_open, bench_flags);
    static const char* finished = "Logging Finished";
    ImGui::SetCursorPosX((ImGui::GetWindowSize().x / 2 )- (ImGui::CalcTextSize(finished).x / 2));
-   ImGui::TextColored(ImVec4(1.0, 1.0, 1.0, alpha / params.background_alpha), "%s", finished);
+   ImGui::TextColored(ImVec4(1.0, 1.0, 1.0, text_alpha), "%s", finished);
    ImGui::Dummy(ImVec2(0.0f, 8.0f));
 
    char duration[20];
    snprintf(duration, sizeof(duration), "Duration: %.1fs", std::chrono::duration<float>(logger->last_log_end() - logger->last_log_begin()).count());
    ImGui::SetCursorPosX((ImGui::GetWindowSize().x / 2 )- (ImGui::CalcTextSize(duration).x / 2));
-   ImGui::TextColored(ImVec4(1.0, 1.0, 1.0, alpha / params.background_alpha), "%s", duration);
+   ImGui::TextColored(ImVec4(1.0, 1.0, 1.0, text_alpha), "%s", duration);
    for (auto& data_ : benchmark.percentile_data){
       char buffer[20];
       snprintf(buffer, sizeof(buffer), "%s %.1f", data_.first.c_str(), data_.second);
       ImGui::SetCursorPosX((ImGui::GetWindowSize().x / 2 )- (ImGui::CalcTextSize(buffer).x / 2));
-      ImGui::TextColored(ImVec4(1.0, 1.0, 1.0, alpha / params.background_alpha), "%s %.1f", data_.first.c_str(), data_.second);
+      ImGui::TextColored(ImVec4(1.0, 1.0, 1.0, text_alpha), "%s %.1f", data_.first.c_str(), data_.second);
    }
 
    float max = benchmark.fps_data.empty() ? 0.0f : *max_element(benchmark.fps_data.begin(), benchmark.fps_data.end());
    ImVec4 plotColor = HUDElements.colors.frametime;
-   plotColor.w = alpha / params.background_alpha;
+   plotColor.w = text_alpha;
    ImGui::PushStyleColor(ImGuiCol_PlotLines, plotColor);
-   ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.0, 0.0, 0.0, alpha / params.background_alpha));
+   ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.0, 0.0, 0.0, 0.0));
    ImGui::Dummy(ImVec2(0.0f, 8.0f));
    if (params.enabled[OVERLAY_PARAM_ENABLED_histogram])
       ImGui::PlotHistogram("##plot_histogram", benchmark.fps_data.data(), benchmark.fps_data.size(), 0, "", 0.0f, max + 10, ImVec2(ImGui::GetContentRegionAvail().x, 50));
@@ -659,37 +735,243 @@ void render_imgui(swapchain_stats& data, struct overlay_params& params, ImVec2& 
       HUDElements.params = real_params;
 
    HUDElements.is_vulkan = is_vulkan;
-   ImGui::GetIO().FontGlobalScale = real_params->font_scale;
-   static float ralign_width = 0, old_scale = 0;
    auto io = ImGui::GetIO();
+   const float dpi = (real_params->enabled[OVERLAY_PARAM_ENABLED_hud_dpi_scale] && io.DisplaySize.y > 0.0f)
+      ? std::clamp(io.DisplaySize.y / 1080.0f, 0.75f, 2.5f)
+      : 1.0f;
+   HUDElements.dpi_scale = dpi;
+   const float effective_scale = real_params->font_scale * dpi;
+   ImGui::GetIO().FontGlobalScale = effective_scale;
+   real_font_size = ImVec2(real_params->font_size * effective_scale, real_params->font_size * effective_scale * 0.5f);
+
+   static float ralign_width = 0, old_scale = 0;
    if (real_params->enabled[OVERLAY_PARAM_ENABLED_fps_only]){
       window_size = ImVec2((to_string(int(HUDElements.sw_stats->fps)).length() * ImGui::CalcTextSize("A").x) + 15.f, get_params()->height);
    } else if (real_params->enabled[OVERLAY_PARAM_ENABLED_horizontal]) {
       window_size = ImVec2(io.DisplaySize.x, real_params->height);
    } else {
-      window_size = ImVec2(real_params->width, real_params->height);
+      const float initial_w = (real_params->auto_width && window_size.x > 0.0f)
+         ? window_size.x
+         : static_cast<float>(real_params->width) * dpi;
+      window_size = ImVec2(initial_w, real_params->height);
    }
    unsigned height = io.DisplaySize.y;
    auto now = Clock::now();
 
-   if (old_scale != real_params->font_scale) {
+   if (old_scale != effective_scale) {
       HUDElements.ralign_width = ralign_width = ImGui::CalcTextSize("A").x * 4 /* characters */;
-      old_scale = real_params->font_scale;
+      old_scale = effective_scale;
    }
    ImGuiTableFlags table_flags = ImGuiTableFlags_NoClip;
    if(real_params->enabled[OVERLAY_PARAM_ENABLED_horizontal])
       table_flags = ImGuiTableFlags_NoClip | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_NoHostExtendX;
 
    if (!real_params->no_display && !steam_focused && get_params()->table_columns){
-      ImGui::Begin("Main", &gui_open, ImGuiWindowFlags_NoDecoration);
+#ifdef __linux__
+      const bool use_sensor_table =
+          !real_params->enabled[OVERLAY_PARAM_ENABLED_horizontal] &&
+          (real_params->sensor_layout == "table" ||
+           real_params->enabled[OVERLAY_PARAM_ENABLED_sensor_table]);
+      const float scaled_classic_w = static_cast<float>(real_params->classic_width) * dpi;
+      const bool constrain_classic =
+          use_sensor_table &&
+          !real_params->enabled[OVERLAY_PARAM_ENABLED_horizontal] &&
+          real_params->classic_width > 0 &&
+          scaled_classic_w < window_size.x;
+#else
+      const float scaled_classic_w = static_cast<float>(real_params->classic_width) * dpi;
+      const bool constrain_classic = false;
+#endif
+      const float classic_bg_alpha = std::clamp(real_params->background_alpha, 0.0f, 1.0f);
+      const float sensor_bg_alpha = real_params->sensor_background_alpha >= 0.0f
+          ? std::clamp(real_params->sensor_background_alpha, 0.0f, 1.0f)
+          : classic_bg_alpha;
+      const bool all_transparent = (classic_bg_alpha <= 0.0f && sensor_bg_alpha <= 0.0f);
+      const bool custom_bg = !all_transparent && (constrain_classic || sensor_bg_alpha != classic_bg_alpha);
+      ImGuiWindowFlags main_flags = ImGuiWindowFlags_NoDecoration;
+      if (all_transparent || custom_bg)
+         main_flags |= ImGuiWindowFlags_NoBackground;
+      ImGui::Begin("Main", &gui_open, main_flags);
       data.main_window_pos = ImGui::GetWindowPos();
-      if (ImGui::BeginTable("hud", real_params->table_columns, table_flags )) {
+      ImDrawList* dl = custom_bg ? ImGui::GetWindowDrawList() : nullptr;
+      struct BgSpan {
+         float y0;
+         float y1;
+         float x1;
+         float alpha;
+      };
+      std::vector<BgSpan> bg_spans;
+      if (dl) {
+         dl->ChannelsSplit(2);
+         dl->ChannelsSetCurrent(1);
+      }
+      const float win_x0 = data.main_window_pos.x;
+      const float win_y0 = data.main_window_pos.y;
+      const float pad_x = ImGui::GetStyle().WindowPadding.x;
+      const float win_x1_limit = win_x0 + window_size.x;
+      bool classic_span_active = false;
+      float classic_span_y0 = win_y0;
+      float classic_span_x1 = std::min(win_x1_limit, win_x0 + scaled_classic_w);
+      float max_sensor_block_w = 0.0f;
+      float max_classic_w = 0.0f;
+      float max_extra_w = 0.0f;
+      bool had_classic_elements = false;
+      const bool want_perf_table =
+#ifdef __linux__
+         !real_params->enabled[OVERLAY_PARAM_ENABLED_horizontal] &&
+         !real_params->enabled[OVERLAY_PARAM_ENABLED_fps_only] &&
+         real_params->fps_display_mode != "classic" &&
+         (real_params->enabled[OVERLAY_PARAM_ENABLED_fps] ||
+          real_params->enabled[OVERLAY_PARAM_ENABLED_frametime] ||
+          real_params->enabled[OVERLAY_PARAM_ENABLED_duration] ||
+          !real_params->fps_metrics.empty());
+#else
+         false;
+#endif
+      {
          HUDElements.place = 0;
-         for (auto& func : HUDElements.ordered_functions){
-            if(!real_params->enabled[OVERLAY_PARAM_ENABLED_horizontal] && func.name != "exec")
+#ifdef __linux__
+         unsigned sensor_rows = 0;
+         bool perf_table_rendered = false;
+#endif
+         bool table_open = false;
+         unsigned table_seq = 0;
+         const ImVec2 table_outer_size = constrain_classic
+             ? ImVec2(scaled_classic_w, 0.0f)
+             : ImVec2(0.0f, 0.0f);
+
+         auto open_classic_table = [&]() -> bool {
+            if (table_open)
+               return true;
+            const std::string tbl_id = (table_seq == 0) ? "hud" : ("hud_post_" + std::to_string(table_seq));
+            ++table_seq;
+            table_open = ImGui::BeginTable(tbl_id.c_str(), real_params->table_columns, table_flags, table_outer_size);
+            if (table_open && custom_bg && !classic_span_active) {
+               classic_span_active = true;
+               classic_span_y0 = bg_spans.empty() ? win_y0 : bg_spans.back().y1;
+               classic_span_x1 = constrain_classic
+                   ? std::min(win_x1_limit, win_x0 + scaled_classic_w)
+                   : win_x1_limit;
+            }
+            return table_open;
+         };
+
+         auto close_classic_table = [&]() {
+            if (table_open) {
+               ImGui::EndTable();
+               table_open = false;
+               if (custom_bg && classic_span_active) {
+                  const float cur_y = ImGui::GetCursorScreenPos().y;
+                  bg_spans.push_back({classic_span_y0, std::max(classic_span_y0, cur_y), classic_span_x1, classic_bg_alpha});
+                  classic_span_active = false;
+               }
+            }
+         };
+
+         auto is_suppressed_bottom_info = [&](const std::string& name) -> bool {
+            if (real_params->enabled[OVERLAY_PARAM_ENABLED_bottom_info_visible])
+               return false;
+            return name == "time" || name == "version" || name == "engine_version" ||
+                   name == "vulkan_driver" || name == "gpu_name" || name == "arch" ||
+                   name == "wine" || name == "winesync" || name == "present_mode" ||
+                   name == "resolution" || name == "display_server" || name == "refresh_rate" ||
+                   name == "hdr" || name == "frame_count" || name == "gamemode" ||
+                   name == "vkbasalt" || name == "show_fps_limit" || name == "exec_name" ||
+                   name == "exec" || name == "media_player" || name == "custom_text" ||
+                   name == "custom_text_center" || name == "throttling_status" ||
+                   name == "device_battery" || name == "fex_stats" || name == "ftrace";
+         };
+
+         auto is_suppressed_classic_fps = [&](const std::string& name) -> bool {
+            if (real_params->enabled[OVERLAY_PARAM_ENABLED_horizontal] ||
+                real_params->enabled[OVERLAY_PARAM_ENABLED_fps_only] ||
+                real_params->fps_display_mode == "classic")
+               return false;
+            if (want_perf_table && name == "duration")
+               return true;
+            if (real_params->fps_display_mode != "table")
+               return false;
+            return name == "fps" || name == "fps_metrics";
+         };
+
+         for (size_t idx = 0; idx < HUDElements.ordered_functions.size(); ) {
+            auto& func = HUDElements.ordered_functions[idx];
+#ifdef __linux__
+            if (func.name == "sensor") {
+               if (!real_params->enabled[OVERLAY_PARAM_ENABLED_show_sensors]) {
+                  while (idx < HUDElements.ordered_functions.size() &&
+                         HUDElements.ordered_functions[idx].name == "sensor") {
+                     ++HUDElements.place;
+                     ++idx;
+                  }
+                  continue;
+               }
+               if (use_sensor_table) {
+                  const bool had_classic_above = table_open || had_classic_elements;
+                  close_classic_table();
+                  const float sensor_y0 = bg_spans.empty() ? win_y0 : bg_spans.back().y1;
+                  ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.0f, 0.0f));
+                  if (had_classic_above) {
+                     const float pre_gap = std::max(1.0f, real_params->sensor_group_spacing * effective_scale * 0.45f);
+                     ImGui::Dummy(ImVec2(0.0f, pre_gap));
+                  }
+                  float sensor_block_w = 0.0f;
+                  const bool include_perf = want_perf_table && !perf_table_rendered;
+                  const size_t next_idx = HudElements::render_sensor_table_block(idx, sensor_rows, &sensor_block_w, include_perf);
+                  if (include_perf && sensor_block_w > 0.0f)
+                     perf_table_rendered = true;
+                  max_sensor_block_w = std::max(max_sensor_block_w, sensor_block_w);
+                  if (next_idx > idx || (include_perf && sensor_block_w > 0.0f)) {
+                     const float post_gap = std::max(1.0f, real_params->sensor_group_spacing * effective_scale * 0.25f);
+                     ImGui::Dummy(ImVec2(0.0f, post_gap));
+                     if (custom_bg) {
+                        const float cur_y = ImGui::GetCursorScreenPos().y;
+                        const float span_w = sensor_block_w > 0.0f
+                           ? std::ceil(sensor_block_w + pad_x * 2.0f)
+                           : window_size.x;
+                        if (cur_y > sensor_y0)
+                           bg_spans.push_back({sensor_y0, cur_y, win_x0 + span_w, sensor_bg_alpha});
+                     }
+                  }
+                  ImGui::PopStyleVar();
+                  HUDElements.place = static_cast<int>(next_idx);
+                  idx = next_idx;
+                  continue;
+               }
+               const bool at_limit = real_params->sensor_max_rows != 0 &&
+                                     sensor_rows >= real_params->sensor_max_rows;
+               if (at_limit || !HudElements::is_sensor_visible(*real_params, func.value)) {
+                  ++HUDElements.place;
+                  ++idx;
+                  continue;
+               }
+               ++sensor_rows;
+            }
+#endif
+            if (is_suppressed_bottom_info(func.name) || is_suppressed_classic_fps(func.name)) {
+               ++HUDElements.place;
+               ++idx;
+               continue;
+            }
+
+            if (!open_classic_table())
+               break;
+            if(!real_params->enabled[OVERLAY_PARAM_ENABLED_horizontal] && func.name != "exec" && func.name != "fps_metrics")
                ImGui::TableNextRow();
+            const int cols_before = HUDElements.table_columns_count;
             func.run();
+            if (HUDElements.table_columns_count != cols_before || func.name == "frame_timing" || func.name == "graphs" || func.name == "duration")
+               had_classic_elements = true;
+            const ImVec2 item_min = ImGui::GetItemRectMin();
+            const ImVec2 item_max = ImGui::GetItemRectMax();
+            if (item_max.x > win_x0)
+               max_classic_w = std::max(max_classic_w, item_max.x - win_x0 + pad_x);
+            if (custom_bg && classic_span_active) {
+               if (item_min.y >= classic_span_y0 - 1.0f && item_max.x + pad_x > classic_span_x1)
+                  classic_span_x1 = std::min(win_x1_limit, item_max.x + pad_x);
+            }
             HUDElements.place += 1;
+            ++idx;
             if(!HUDElements.ordered_functions.empty() && real_params->enabled[OVERLAY_PARAM_ENABLED_horizontal] && HUDElements.ordered_functions.size() != (size_t)HUDElements.place)
                horizontal_separator(params);
          }
@@ -698,22 +980,112 @@ void render_imgui(swapchain_stats& data, struct overlay_params& params, ImVec2& 
             if (HUDElements.table_columns_count > 0 && HUDElements.table_columns_count < 65 )
                real_params->table_columns = HUDElements.table_columns_count;
          }
-         ImGui::EndTable();
-         if (real_params->enabled[OVERLAY_PARAM_ENABLED_horizontal] && !real_params->enabled[OVERLAY_PARAM_ENABLED_horizontal_stretch])
-            window_size = ImVec2(ImGui::GetWindowWidth(), real_params->height);
+         if (table_open) {
+            close_classic_table();
+            if (real_params->enabled[OVERLAY_PARAM_ENABLED_horizontal] && !real_params->enabled[OVERLAY_PARAM_ENABLED_horizontal_stretch])
+               window_size = ImVec2(ImGui::GetWindowWidth(), real_params->height);
+         }
          HUDElements.table_columns_count = 0;
+
+#ifdef __linux__
+         if (want_perf_table && !perf_table_rendered) {
+            const float sensor_y0 = bg_spans.empty() ? win_y0 : bg_spans.back().y1;
+            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.0f, 0.0f));
+            if (had_classic_elements) {
+               const float pre_gap = std::max(1.0f, real_params->sensor_group_spacing * effective_scale * 0.45f);
+               ImGui::Dummy(ImVec2(0.0f, pre_gap));
+            }
+            float perf_w = 0.0f;
+            unsigned dummy_rows = 0;
+            HudElements::render_sensor_table_block(HUDElements.ordered_functions.size(), dummy_rows, &perf_w, true);
+            if (perf_w > 0.0f) {
+               perf_table_rendered = true;
+               max_sensor_block_w = std::max(max_sensor_block_w, perf_w);
+               const float post_gap = std::max(1.0f, real_params->sensor_group_spacing * effective_scale * 0.25f);
+               ImGui::Dummy(ImVec2(0.0f, post_gap));
+               if (custom_bg) {
+                  const float cur_y = ImGui::GetCursorScreenPos().y;
+                  const float span_w = std::ceil(perf_w + pad_x * 2.0f);
+                  if (cur_y > sensor_y0)
+                     bg_spans.push_back({sensor_y0, cur_y, win_x0 + span_w, sensor_bg_alpha});
+               }
+            }
+            ImGui::PopStyleVar();
+         }
+#endif
       }
 
-      if(logger->is_active())
-         ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(data.main_window_pos.x + window_size.x - 15, data.main_window_pos.y + 15), 10, real_params->engine_color, 20);
-      float bottom = 11.0f;
+      const auto steady_now = std::chrono::steady_clock::now();
+      const bool show_toast = HUDElements.reset_toast_until > steady_now;
+      if (!real_params->enabled[OVERLAY_PARAM_ENABLED_horizontal] &&
+          (HUDElements.stats_paused || show_toast)) {
+         ImFont* badge_font = data.font_sensor ? data.font_sensor
+            : (data.font_secondary ? data.font_secondary : data.font_small);
+         if (badge_font)
+            ImGui::PushFont(badge_font);
+         if (HUDElements.stats_paused) {
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 2.0f);
+            HUDElements.TextColored(HUDElements.colors.engine, "%s", "STATS PAUSED");
+            max_extra_w = std::max(max_extra_w, ImGui::CalcTextSize("STATS PAUSED").x + pad_x * 2.0f + 4.0f);
+         }
+         if (show_toast) {
+            ImFontBaked* baked = ImGui::GetFontBaked();
+            const bool has_check = baked && baked->FindGlyphNoFallback(0x2713) != nullptr;
+            const char* toast_txt = has_check ? "Statistics reset \xE2\x9C\x93" : "Statistics reset " ICON_FK_CHECK;
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 2.0f);
+            HUDElements.TextColored(HUDElements.colors.status, "%s", toast_txt);
+            max_extra_w = std::max(max_extra_w, ImGui::CalcTextSize(toast_txt).x + pad_x * 2.0f + 4.0f);
+         }
+         if (badge_font)
+            ImGui::PopFont();
+      }
+
+      float bottom = 6.0f;
       if (real_params->enabled[OVERLAY_PARAM_ENABLED_hud_compact]) {
          // end at the last line box; imgui's rounding puts descenders up to 2 font px below it
-         bottom = 2.0f * real_params->font_scale - ImGui::GetStyle().ItemSpacing.y - ImMin(ImGui::GetStyle().CellPadding.y, 0.0f);
+         bottom = 2.0f * effective_scale - ImGui::GetStyle().ItemSpacing.y - ImMin(ImGui::GetStyle().CellPadding.y, 0.0f);
          if (real_params->enabled[OVERLAY_PARAM_ENABLED_text_outline] && real_params->text_outline_thickness > 0.0f)
             bottom += ceilf(real_params->text_outline_thickness);
       }
+      if (!real_params->enabled[OVERLAY_PARAM_ENABLED_fps_only] &&
+          !real_params->enabled[OVERLAY_PARAM_ENABLED_horizontal] &&
+          real_params->auto_width) {
+         float measured_w = had_classic_elements ? std::max(scaled_classic_w, max_classic_w) : 0.0f;
+         if (max_sensor_block_w > 0.0f)
+            measured_w = std::max(measured_w, std::ceil(max_sensor_block_w + pad_x * 2.0f));
+         if (max_extra_w > 0.0f)
+            measured_w = std::max(measured_w, std::ceil(max_extra_w));
+         if (measured_w > 0.0f)
+            window_size.x = measured_w;
+      }
       window_size = ImVec2(window_size.x, ImGui::GetCursorPosY() + bottom);
+      if (dl) {
+         if (!bg_spans.empty()) {
+            const float final_y1 = win_y0 + window_size.y;
+            if (final_y1 > bg_spans.back().y1)
+               bg_spans.back().y1 = final_y1;
+         }
+         dl->ChannelsSetCurrent(0);
+         for (size_t i = 0; i < bg_spans.size(); ++i) {
+            const auto& span = bg_spans[i];
+            if (span.alpha <= 0.0f || span.y1 <= span.y0 || span.x1 <= win_x0)
+               continue;
+            ImVec4 bg_v4 = HUDElements.colors.background;
+            bg_v4.w = span.alpha;
+            const ImU32 bg_col = ImGui::ColorConvertFloat4ToU32(bg_v4);
+            ImDrawFlags rflags = ImDrawFlags_None;
+            if (real_params->round_corners > 0.0f && bg_spans.size() > 1) {
+               if (i == 0) rflags = ImDrawFlags_RoundCornersTop;
+               else if (i + 1 == bg_spans.size()) rflags = ImDrawFlags_RoundCornersBottom;
+               else rflags = ImDrawFlags_RoundCornersNone;
+            }
+            dl->AddRectFilled(ImVec2(win_x0, span.y0), ImVec2(span.x1, span.y1),
+                              bg_col, real_params->round_corners, rflags);
+         }
+         dl->ChannelsMerge();
+      }
+      if(logger->is_active())
+         ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(data.main_window_pos.x + window_size.x - 15, data.main_window_pos.y + 15), 10, real_params->engine_color, 20);
       ImGui::End();
       if((now - logger->last_log_end()) < 12s && !logger->is_active())
          render_benchmark(data, params, window_size, height, now);
@@ -880,5 +1252,54 @@ void next_hud_position(){
       params->position = static_cast<overlay_param_position>(params->position + 1);
    } else {
       params->position = static_cast<overlay_param_position>(0);
+   }
+}
+
+void set_stats_paused(bool paused)
+{
+   HUDElements.set_stats_paused_state(paused);
+   if (fpsmetrics)
+      fpsmetrics->set_paused(paused);
+#ifdef __linux__
+   hardware_sensors::set_paused(paused);
+#endif
+   if (auto params = get_params())
+      params->enabled[OVERLAY_PARAM_ENABLED_stats_paused] = paused;
+}
+
+void perform_full_stats_reset()
+{
+   const uint64_t seq = g_stats_reset_seq.fetch_add(1, std::memory_order_acq_rel) + 1;
+   if (fpsmetrics)
+      fpsmetrics->reset_metrics();
+   std::fill(frametime_data.begin(), frametime_data.end(), 0.f);
+   frametime_valid_count = 0;
+   min_frametime = 0.0;
+   max_frametime = 0.0;
+   frametime = 0.f;
+   fps = 0.0;
+   HUDElements.reset_session_timer();
+   if (HUDElements.sw_stats) {
+      std::memset(HUDElements.sw_stats->frames_stats, 0, sizeof(HUDElements.sw_stats->frames_stats));
+      HUDElements.sw_stats->fps = 0.0;
+      HUDElements.sw_stats->n_frames_since_update = 0;
+      HUDElements.sw_stats->last_fps_update = os_time_get_nano();
+      HUDElements.sw_stats->last_present_time = 0;
+      HUDElements.sw_stats->reset_seq = seq;
+   }
+   HUDElements.min = 0;
+   HUDElements.max = 0;
+   HUDElements.cpu_temp_max = 0;
+   HUDElements.gpu_temp_max = 0;
+   HUDElements.gpu_core_max = 0;
+   HUDElements.gpu_mem_max = 0;
+#ifdef __linux__
+   hardware_sensors::reset_stats();
+#endif
+   auto params = HUDElements.params ? HUDElements.params : get_params();
+   if (params && params->enabled[OVERLAY_PARAM_ENABLED_reset_notification]) {
+      HUDElements.reset_toast_until = std::chrono::steady_clock::now() + std::chrono::milliseconds(1200);
+   } else {
+      HUDElements.reset_toast_until = std::chrono::steady_clock::time_point{};
    }
 }

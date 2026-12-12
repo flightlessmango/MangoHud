@@ -1,178 +1,220 @@
 #pragma once
-#include <vector>
-#include <string>
-#include <memory>
-#include <thread>
-#include <mesa/util/os_time.h>
-#include <numeric>
-#include <mutex>
+
 #include <algorithm>
+#include <charconv>
+#include <cmath>
 #include <condition_variable>
-#include <stdexcept>
+#include <cctype>
+#include <deque>
 #include <iomanip>
-#include <spdlog/spdlog.h>
+#include <limits>
+#include <memory>
+#include <mutex>
+#include <numeric>
+#include <sstream>
+#include <string>
+#include <thread>
+#include <vector>
 
 struct metric_t {
     std::string name;
-    float value;
+    float value = std::numeric_limits<float>::quiet_NaN();
     std::string display_name;
+    bool milliseconds = false;
+    double percentile = 0;
+};
+
+struct fps_window_summary {
+    size_t count = 0;
+    float ft_min = std::numeric_limits<float>::quiet_NaN();
+    float ft_max = std::numeric_limits<float>::quiet_NaN();
+    float ft_avg = std::numeric_limits<float>::quiet_NaN();
+    float fps_min = std::numeric_limits<float>::quiet_NaN();
+    float fps_max = std::numeric_limits<float>::quiet_NaN();
+    float fps_avg = std::numeric_limits<float>::quiet_NaN();
 };
 
 class fpsMetrics {
-    private:
-        std::vector<float> frametimes;
-        std::thread thread;
-        std::mutex mtx;
-        std::condition_variable cv;
-        bool run = false;
-        bool thread_init = false;
-        bool terminate = false;
-        bool resetting = false;
-        size_t max_size = 10000;
-        std::vector<metric_t> metrics;
+    static constexpr size_t max_size = 10000;
+    std::deque<float> frametimes;
+    std::mutex mtx;
+    std::condition_variable cv;
+    bool pending = false;
+    bool terminate = false;
+    bool paused = false;
+    std::vector<metric_t> metrics;
+    fps_window_summary last_summary;
+    std::thread thread;
 
-        void _thread() {
-            thread_init = true;
-            while (true){
-                std::unique_lock<std::mutex> lock(mtx);
-                cv.wait(lock, [this] { return run; });
+    static bool valid_frame(float ms) {
+        return std::isfinite(ms) && ms > 0 && ms <= 100000;
+    }
 
-                if (terminate)
-                    break;
+    static std::vector<metric_t> parse(const std::vector<std::string>& values) {
+        std::vector<metric_t> result;
+        for (auto name : values) {
+            for (char& ch : name)
+                ch = std::toupper(static_cast<unsigned char>(ch));
+            metric_t metric{name};
+            if (name == "AVG") metric.display_name = "AVG";
+            else if (name == "MIN") metric.display_name = "FPS min";
+            else if (name == "MAX") metric.display_name = "FPS max";
+            else if (name == "FT_MIN" || name == "FT_MAX" || name == "FT_AVG" || name == "FRAMETIME_AVG") {
+                if (name == "FRAMETIME_AVG")
+                    metric.name = "FT_AVG";
+                if (metric.name == "FT_MIN")
+                    metric.display_name = "Frametime min";
+                else if (metric.name == "FT_MAX")
+                    metric.display_name = "Frametime max";
+                else
+                    metric.display_name = "Frametime avg";
+                metric.milliseconds = true;
+            } else {
+                const auto parsed = std::from_chars(name.data(), name.data() + name.size(), metric.percentile);
+                if (parsed.ec != std::errc{} || parsed.ptr != name.data() + name.size() ||
+                    !std::isfinite(metric.percentile) || metric.percentile <= 0 || metric.percentile >= 1)
+                    continue;
+                std::ostringstream label;
+                label << std::setprecision(5) << metric.percentile * 100 << "%";
+                if (metric.percentile <= .01) label << " Low";
+                metric.display_name = label.str();
+            }
+            result.push_back(std::move(metric));
+        }
+        return result;
+    }
 
-                calculate();
-
-                run = false;
+    void calculate() {
+        if (frametimes.empty()) {
+            last_summary = fps_window_summary{};
+            for (auto& metric : metrics)
+                metric.value = std::numeric_limits<float>::quiet_NaN();
+            return;
+        }
+        const auto [fastest, slowest] = std::minmax_element(frametimes.begin(), frametimes.end());
+        const double total_ms = std::accumulate(frametimes.begin(), frametimes.end(), 0.0);
+        const auto average = 1000.0 * frametimes.size() / total_ms;
+        const auto average_ft = total_ms / frametimes.size();
+        last_summary.count = frametimes.size();
+        last_summary.ft_min = *fastest;
+        last_summary.ft_max = *slowest;
+        last_summary.ft_avg = static_cast<float>(average_ft);
+        last_summary.fps_min = 1000.f / *slowest;
+        last_summary.fps_max = 1000.f / *fastest;
+        last_summary.fps_avg = static_cast<float>(average);
+        std::vector<float> sorted;
+        if (std::any_of(metrics.begin(), metrics.end(), [&](const auto& metric) {
+            return metric.percentile > 0 && static_cast<size_t>(metric.percentile * frametimes.size()) >= 1;
+        })) {
+            sorted.assign(frametimes.begin(), frametimes.end());
+            std::sort(sorted.begin(), sorted.end(), std::greater<float>());
+        }
+        for (auto& metric : metrics) {
+            if (metric.name == "AVG") metric.value = average;
+            else if (metric.name == "MIN") metric.value = 1000.f / *slowest;
+            else if (metric.name == "MAX") metric.value = 1000.f / *fastest;
+            else if (metric.name == "FT_MIN") metric.value = *fastest;
+            else if (metric.name == "FT_MAX") metric.value = *slowest;
+            else if (metric.name == "FT_AVG") metric.value = average_ft;
+            else {
+                // Preserve MangoHud's slow-tail order statistic. A percentile
+                // with fewer than one frame in its tail is unavailable.
+                const size_t rank = static_cast<size_t>(metric.percentile * frametimes.size());
+                if (rank != 0 && !sorted.empty())
+                    metric.value = 1000.f / sorted[rank - 1];
+                else
+                    metric.value = std::numeric_limits<float>::quiet_NaN();
             }
         }
+    }
 
-        void calculate(){
-            if (frametimes.empty())
-                return; 
-
-            std::vector<float> sorted_values = frametimes;
-            std::sort(sorted_values.begin(), sorted_values.end(), std::greater<float>());
-
-            auto it = metrics.begin();
-            while (it != metrics.end()) {
-                if (it->name == "AVG") {
-                    it->display_name = it->name;
-
-                    float sum = 0.0f;
-                    for (const auto& f : sorted_values)
-                        sum += f;
-
-                    float avg = 1000.f / (sum / sorted_values.size());
-                    it->value = avg;
-                } else {
-                    try {
-                        float val = std::stof(it->name);
-                        if (val <= 0.0f || val >= 1.0f) {
-                            SPDLOG_DEBUG("Failed to use fps metric, it's out of range {}", it->name);
-                            it = metrics.erase(it);
-                            continue;
-                        }
-
-                        // Format display name as a percentage
-                        float multiplied_val = val * 100;
-                        std::ostringstream stream;
-                        stream << std::fixed << std::setprecision(multiplied_val == static_cast<int>(multiplied_val) ? 0 : 1)
-                               << multiplied_val << "%";
-                        it->display_name = stream.str();
-                        uint64_t idx = val * sorted_values.size() - 1;
-                        if (idx >= sorted_values.size())
-                            break;
-
-                        it->value = 1000.f / sorted_values[idx];
-                    } catch (const std::invalid_argument& e) {
-                        SPDLOG_DEBUG("Failed to use fps metric value {}", it->name);
-                        it = metrics.erase(it);
-                        continue;
-                    }
-                }
-                ++it;
-            }
-        }
-
-        std::vector<metric_t> add_metrics_to_vector(std::vector<std::string> values) {
-            std::vector<metric_t> _metrics;
-            for (auto& val : values){
-                for(char& c : val) {
-                    c = std::toupper(static_cast<unsigned char>(c));
-                }
-                _metrics.push_back({val, 0.0f});
-            }
-            return _metrics;
-        }
-
-    public:
-        fpsMetrics(std::vector<std::string> values){
-            metrics = add_metrics_to_vector(values);
-
-            if (!thread_init) {
-                thread = std::thread(&fpsMetrics::_thread, this);
-                // "mangohud-fpsmetrics" wouldn't fit in the 15 byte limit
-                pthread_setname_np(thread.native_handle(), "mangohud-fpsmet");
-            }
-        };
-
-        fpsMetrics(std::vector<std::string> values, std::vector<float> only_frametime) {
-            metrics = add_metrics_to_vector(values);
-            for (auto& frametime : only_frametime)
-                frametimes.push_back(frametime);
-
+    void work() {
+        std::unique_lock lock(mtx);
+        for (;;) {
+            cv.wait(lock, [this] { return pending; });
+            if (terminate)
+                return;
             calculate();
-        };
+            pending = false;
+        }
+    }
 
-        void update(float new_frametime) {
-            if (resetting)
+public:
+    explicit fpsMetrics(std::vector<std::string> values)
+        : metrics(parse(values)), thread(&fpsMetrics::work, this) {
+#ifdef __linux__
+        pthread_setname_np(thread.native_handle(), "mangohud-fpsmet");
+#endif
+    }
+
+    fpsMetrics(std::vector<std::string> values, const std::vector<float>& frames)
+        : metrics(parse(values)) {
+        for (const auto ms : frames)
+            if (valid_frame(ms))
+                frametimes.push_back(ms);
+        calculate();
+    }
+
+    void update(float ms) {
+        if (!valid_frame(ms))
+            return;
+        std::lock_guard lock(mtx);
+        if (paused)
+            return;
+        if (frametimes.size() >= max_size)
+            frametimes.pop_front();
+        frametimes.push_back(ms);
+    }
+
+    void update_thread() {
+        {
+            std::lock_guard lock(mtx);
+            if (paused)
                 return;
-
-            if (new_frametime > 100000) return; // Ignore extremely long frames
-
-            // lock before modifying vector
-            std::lock_guard<std::mutex> lock(mtx);
-
-            if (frametimes.size() >= max_size)
-                frametimes.erase(frametimes.begin());
-
-            frametimes.push_back(new_frametime);
+            pending = true;
         }
+        cv.notify_one();
+    }
 
+    void set_paused(bool value) {
+        std::lock_guard lock(mtx);
+        paused = value;
+    }
 
-        void update_thread(){
-            if (resetting)
-                return;
+    bool is_paused() {
+        std::lock_guard lock(mtx);
+        return paused;
+    }
 
-            {
-                std::lock_guard<std::mutex> lock(mtx);
-                run = true;
-            }
-            cv.notify_one();
-        }
+    void reset_metrics() {
+        std::lock_guard lock(mtx);
+        frametimes.clear();
+        pending = false;
+        last_summary = fps_window_summary{};
+        for (auto& metric : metrics)
+            metric.value = std::numeric_limits<float>::quiet_NaN();
+    }
 
-        void reset_metrics(){
-            resetting = true;
-            while (run){}
-            frametimes.clear();
-            resetting = false;
-        }
+    std::vector<metric_t> copy_metrics() {
+        std::lock_guard lock(mtx);
+        return metrics;
+    }
 
-        std::vector<metric_t> copy_metrics() {
-            std::lock_guard<std::mutex> lock(mtx);
-            return metrics;
-        }
+    fps_window_summary get_summary() {
+        std::lock_guard lock(mtx);
+        return last_summary;
+    }
 
-        ~fpsMetrics(){
+    ~fpsMetrics() {
+        {
+            std::lock_guard lock(mtx);
             terminate = true;
-            {
-                std::lock_guard<std::mutex> lock(mtx);
-                run = true;
-            }
-            cv.notify_one();
-            if (thread.joinable())
-                thread.join();
+            pending = true;
         }
+        cv.notify_one();
+        if (thread.joinable())
+            thread.join();
+    }
 };
 
 extern std::unique_ptr<fpsMetrics> fpsmetrics;

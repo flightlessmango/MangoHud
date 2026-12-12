@@ -171,6 +171,43 @@ parse_float(const char *str)
 }
 
 #if defined(HAVE_X11) || defined(HAVE_WAYLAND)
+static std::string
+normalize_key_alias(std::string s)
+{
+   std::string low = s;
+   std::transform(low.begin(), low.end(), low.begin(),
+                  [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+   if (low == "ctrl" || low == "control" || low == "strg" || low == "lctrl" || low == "ctrl_l")
+      return "Control_L";
+   if (low == "rctrl" || low == "ctrl_r")
+      return "Control_R";
+   if (low == "shift" || low == "lshift" || low == "shift_l")
+      return "Shift_L";
+   if (low == "rshift" || low == "shift_r")
+      return "Shift_R";
+   if (low == "alt" || low == "lalt" || low == "alt_l")
+      return "Alt_L";
+   if (low == "ralt" || low == "alt_r" || low == "altgr")
+      return "Alt_R";
+   if (low == "super" || low == "win" || low == "meta" || low == "lsuper" || low == "super_l")
+      return "Super_L";
+   if (low == "rsuper" || low == "super_r")
+      return "Super_R";
+   if (low == "esc")
+      return "Escape";
+   if (low == "enter")
+      return "Return";
+   if (low == "del")
+      return "Delete";
+   if (low == "ins")
+      return "Insert";
+   if (low == "pgup" || low == "pageup")
+      return "Page_Up";
+   if (low == "pgdn" || low == "pagedown")
+      return "Page_Down";
+   return s;
+}
+
 static std::vector<KeySym>
 parse_string_to_keysym_vec(const char *str)
 {
@@ -178,7 +215,10 @@ parse_string_to_keysym_vec(const char *str)
    auto keyStrings = str_tokenize(str);
    for (auto& ks : keyStrings) {
       trim(ks);
-      xkb_keysym_t xk = xkb_keysym_from_name(ks.c_str(), XKB_KEYSYM_CASE_INSENSITIVE);
+      if (ks.empty())
+         continue;
+      std::string normalized = normalize_key_alias(ks);
+      xkb_keysym_t xk = xkb_keysym_from_name(normalized.c_str(), XKB_KEYSYM_CASE_INSENSITIVE);
       if (xk != XKB_KEY_NoSymbol)
          keys.push_back(xk);
       else
@@ -196,6 +236,9 @@ parse_string_to_keysym_vec(const char *str)
 #define parse_toggle_fps_limit      parse_string_to_keysym_vec
 #define parse_toggle_preset         parse_string_to_keysym_vec
 #define parse_reset_fps_metrics     parse_string_to_keysym_vec
+#define parse_reset_sensor_metrics  parse_string_to_keysym_vec
+#define parse_reset_stats           parse_string_to_keysym_vec
+#define parse_toggle_stats_pause    parse_string_to_keysym_vec
 
 #else
 #define parse_toggle_hud(x)            {}
@@ -207,6 +250,9 @@ parse_string_to_keysym_vec(const char *str)
 #define parse_toggle_fps_limit(x)      {}
 #define parse_toggle_preset(x)         {}
 #define parse_reset_fps_metrics(x)     {}
+#define parse_reset_sensor_metrics(x)  {}
+#define parse_reset_stats(x)           {}
+#define parse_toggle_stats_pause(x)    {}
 #endif
 
 // NOTE: This is NOT defined as an OVERLAY_PARAM and will be called manually
@@ -599,14 +645,93 @@ parse_ftrace(const char *str) {
 #define parse_log_interval(s) parse_unsigned(s)
 #define parse_font_size(s) parse_float(s)
 #define parse_font_size_secondary(s) parse_float(s)
+static float
+parse_sensor_font_size_val(const char *str)
+{
+   float v = parse_float(str);
+   if (v <= 0.0f)
+      return 0.0f;
+   return std::clamp(v, 6.0f, 96.0f);
+}
+#define parse_sensor_font_size(s) parse_sensor_font_size_val(s)
+#define parse_sensor_group_font_size(s) parse_sensor_font_size_val(s)
+#define parse_sensor_header_font_size(s) parse_sensor_font_size_val(s)
+#define parse_graph_font_size(s) parse_sensor_font_size_val(s)
 #define parse_font_size_text(s) parse_float(s)
 #define parse_font_scale(s) parse_float(s)
-#define parse_background_alpha(s) parse_float(s)
-#define parse_alpha(s) parse_float(s)
+#define parse_background_alpha(s) std::clamp(parse_float(s), 0.0f, 1.0f)
+#define parse_alpha(s) std::clamp(parse_float(s), 0.0f, 1.0f)
+static float
+parse_sensor_background_alpha_val(const char *str)
+{
+   float v = parse_float(str);
+   if (v < 0.0f)
+      return -1.0f;
+   return std::clamp(v, 0.0f, 1.0f);
+}
+#define parse_sensor_background_alpha(s) parse_sensor_background_alpha_val(s)
+#define parse_sensor_row_spacing(s) std::clamp(parse_float(s), 0.0f, 32.0f)
+#define parse_sensor_col_spacing(s) std::clamp(parse_float(s), 2.0f, 64.0f)
+#define parse_sensor_group_spacing(s) std::clamp(parse_float(s), 0.0f, 48.0f)
+static std::string
+parse_sensor_header_mode_str(const char *str)
+{
+   std::string value(str ? str : "");
+   trim(value);
+   std::transform(value.begin(), value.end(), value.begin(), ::tolower);
+   if (value == "block" || value == "none" || value == "group")
+      return value;
+   return "group";
+}
+#define parse_sensor_header_mode(s) parse_sensor_header_mode_str(s)
+static std::string
+parse_sensor_unit_mode_str(const char *str)
+{
+   std::string value(str ? str : "");
+   trim(value);
+   std::transform(value.begin(), value.end(), value.begin(), ::tolower);
+   if (value == "column" || value == "value" || value == "label")
+      return value;
+   return "label";
+}
+#define parse_sensor_unit_mode(s) parse_sensor_unit_mode_str(s)
+static std::string
+parse_fps_display_mode_str(const char *str)
+{
+   std::string value(str ? str : "");
+   trim(value);
+   std::transform(value.begin(), value.end(), value.begin(), ::tolower);
+   if (value == "table" || value == "both" || value == "classic")
+      return value;
+   return "classic";
+}
+#define parse_fps_display_mode(s) parse_fps_display_mode_str(s)
+#define parse_frametime_width(s) std::min(parse_unsigned(s), 2048u)
+#define parse_frametime_height(s) std::min(parse_unsigned(s), 600u)
+#define parse_frametime_line_width(s) std::clamp(parse_float(s), 0.5f, 6.0f)
+#define parse_frametime_bg_alpha(s) parse_sensor_background_alpha_val(s)
+#define parse_frametime_scale_min(s) parse_float(s)
+#define parse_frametime_scale_max(s) parse_float(s)
+#define parse_frametime_samples(s) std::clamp(parse_unsigned(s), 20u, 200u)
 #define parse_permit_upload(s) parse_unsigned(s)
 #define parse_no_small_font(s) parse_unsigned(s) != 0
 #define parse_cellpadding_y(s) parse_float(s)
+static std::string
+parse_sensor_layout_str(const char *str)
+{
+   std::string value(str ? str : "");
+   trim(value);
+   std::transform(value.begin(), value.end(), value.begin(), ::tolower);
+   if (value == "compact" || value == "table")
+      return value;
+   return "list";
+}
+
 #define parse_table_columns(s) parse_unsigned(s)
+#define parse_sensor_max_rows(s) std::min(parse_unsigned(s), 4096u)
+#define parse_sensor_layout(s) parse_sensor_layout_str(s)
+#define parse_sensor_columns(s) std::clamp(parse_unsigned(s), 1u, 4u)
+#define parse_sensor_avg_window_ms(s) std::min(parse_unsigned(s), 3600000u)
 #define parse_autostart_log(s) parse_unsigned(s)
 #define parse_gl_bind_framebuffer(s) parse_unsigned(s)
 #define parse_gl_dont_flip(s) parse_unsigned(s) != 0
@@ -639,6 +764,17 @@ parse_ftrace(const char *str) {
 #define parse_fps_value(s) parse_load_value(s)
 #define parse_fps_color(s) parse_load_color(s)
 #define parse_battery_color(s) parse_color(s)
+#define parse_sensor_group_color(s) parse_color(s)
+#define parse_sensor_label_color(s) parse_color(s)
+#define parse_sensor_header_color(s) parse_color(s)
+#define parse_sensor_cur_color(s) parse_color(s)
+#define parse_sensor_min_color(s) parse_color(s)
+#define parse_sensor_max_color(s) parse_color(s)
+#define parse_sensor_avg_color(s) parse_color(s)
+#define parse_fps_value_color(s) parse_color(s)
+#define parse_frametime_value_color(s) parse_color(s)
+#define parse_status_color(s) parse_color(s)
+#define parse_text_shadow_color(s) parse_color(s)
 #define parse_media_player_format(s) parse_str_tokenize(s, ";", false)
 #define parse_fsr_steam_sharpness(s) parse_float(s)
 #define parse_text_outline_color(s) parse_color(s)
@@ -756,6 +892,16 @@ set_parameters_from_options(struct overlay_params *params)
       params->enabled[OVERLAY_PARAM_ENABLED_log_versioning] = 0;
       params->enabled[OVERLAY_PARAM_ENABLED_hud_compact] = 0;
       params->enabled[OVERLAY_PARAM_ENABLED_exec_name] = 0;
+      params->enabled[OVERLAY_PARAM_ENABLED_sensor_diagnostics] = false;
+      params->enabled[OVERLAY_PARAM_ENABLED_sensor_table] = false;
+      params->enabled[OVERLAY_PARAM_ENABLED_sensor_show_current] = true;
+      params->enabled[OVERLAY_PARAM_ENABLED_sensor_show_min] = false;
+      params->enabled[OVERLAY_PARAM_ENABLED_sensor_show_max] = false;
+      params->enabled[OVERLAY_PARAM_ENABLED_sensor_show_avg] = false;
+      params->enabled[OVERLAY_PARAM_ENABLED_sensor_show_limits] = false;
+      params->enabled[OVERLAY_PARAM_ENABLED_sensor_show_alarms] = false;
+      params->enabled[OVERLAY_PARAM_ENABLED_sensor_show_unavailable] = false;
+      params->enabled[OVERLAY_PARAM_ENABLED_sensor_show_unverified] = false;
       params->enabled[OVERLAY_PARAM_ENABLED_trilinear] = 0;
       params->enabled[OVERLAY_PARAM_ENABLED_bicubic] = 0;
       params->enabled[OVERLAY_PARAM_ENABLED_retro] = 0;
@@ -771,6 +917,11 @@ set_parameters_from_options(struct overlay_params *params)
       params->enabled[OVERLAY_PARAM_ENABLED_read_cfg] = read_cfg;
       params->enabled[OVERLAY_PARAM_ENABLED_time_no_label] = false;
       params->enabled[OVERLAY_PARAM_ENABLED_core_type] = false;
+      params->enabled[OVERLAY_PARAM_ENABLED_hud_dpi_scale] = false;
+      params->enabled[OVERLAY_PARAM_ENABLED_frametime_axis] = false;
+      params->enabled[OVERLAY_PARAM_ENABLED_bottom_info_visible] = true;
+      params->enabled[OVERLAY_PARAM_ENABLED_reset_notification] = false;
+      params->enabled[OVERLAY_PARAM_ENABLED_stats_paused] = false;
       params->options.erase("full");
    }
    for (auto& it : params->options) {
@@ -788,10 +939,14 @@ set_parameters_from_options(struct overlay_params *params)
       OVERLAY_PARAMS
       #undef OVERLAY_PARAM_BOOL
       #undef OVERLAY_PARAM_CUSTOM
-      if (it.first == "preset") {
+      if (it.first == "preset" || it.first == "sensor") {
          continue; // Handled above
       }
       SPDLOG_ERROR("Unknown option '{}'", it.first.c_str());
+   }
+   if (params->options.find("frametime_axis") == params->options.end()) {
+      params->enabled[OVERLAY_PARAM_ENABLED_frametime_axis] =
+         params->enabled[OVERLAY_PARAM_ENABLED_frame_timing_detailed];
    }
 }
 
@@ -827,6 +982,10 @@ parse_overlay_env(struct overlay_params *params,
       if (!strcmp("preset", key)) {
          continue; // Avoid 'Unknown option' error
       }
+      if (!strcmp("sensor", key)) {
+         add_to_options(params, key, value);
+         continue;
+      }
 #define OVERLAY_PARAM_BOOL(name)                                       \
       if (!strcmp(#name, key)) {                                       \
          add_to_options(params, key, value);                           \
@@ -847,6 +1006,23 @@ parse_overlay_env(struct overlay_params *params,
 
 static void set_param_defaults(struct overlay_params *params){
    params->enabled[OVERLAY_PARAM_ENABLED_fps] = true;
+   params->enabled[OVERLAY_PARAM_ENABLED_show_sensors] = true;
+   params->enabled[OVERLAY_PARAM_ENABLED_sensor_diagnostics] = false;
+   params->enabled[OVERLAY_PARAM_ENABLED_sensor_table] = false;
+   params->enabled[OVERLAY_PARAM_ENABLED_sensor_show_current] = true;
+   params->enabled[OVERLAY_PARAM_ENABLED_sensor_show_min] = false;
+   params->enabled[OVERLAY_PARAM_ENABLED_sensor_show_max] = false;
+   params->enabled[OVERLAY_PARAM_ENABLED_sensor_show_avg] = false;
+   params->enabled[OVERLAY_PARAM_ENABLED_sensor_show_limits] = false;
+   params->enabled[OVERLAY_PARAM_ENABLED_sensor_show_alarms] = false;
+   params->enabled[OVERLAY_PARAM_ENABLED_sensor_show_unavailable] = false;
+   params->enabled[OVERLAY_PARAM_ENABLED_sensor_show_unverified] = false;
+   params->sensor_max_rows = 16;
+   params->sensor_layout = "list";
+   params->sensor_columns = 1;
+   params->sensor_avg_window_ms = 0;
+   params->classic_width = 0;
+   params->auto_width = true;
    params->enabled[OVERLAY_PARAM_ENABLED_frame_timing] = true;
    params->enabled[OVERLAY_PARAM_ENABLED_core_load] = false;
    params->enabled[OVERLAY_PARAM_ENABLED_core_bars] = false;
@@ -880,10 +1056,16 @@ static void set_param_defaults(struct overlay_params *params){
    params->enabled[OVERLAY_PARAM_ENABLED_hide_engine_names] = false;
    params->enabled[OVERLAY_PARAM_ENABLED_hide_fps_superscript] = false;
    params->enabled[OVERLAY_PARAM_ENABLED_text_outline] = true;
+   params->enabled[OVERLAY_PARAM_ENABLED_text_shadow] = false;
    params->enabled[OVERLAY_PARAM_ENABLED_dynamic_frame_timing] = false;
    params->enabled[OVERLAY_PARAM_ENABLED_temp_fahrenheit] = false;
    params->enabled[OVERLAY_PARAM_ENABLED_duration] = false;
    params->enabled[OVERLAY_PARAM_ENABLED_frame_timing_detailed] = false;
+   params->enabled[OVERLAY_PARAM_ENABLED_hud_dpi_scale] = false;
+   params->enabled[OVERLAY_PARAM_ENABLED_frametime_axis] = false;
+   params->enabled[OVERLAY_PARAM_ENABLED_bottom_info_visible] = true;
+   params->enabled[OVERLAY_PARAM_ENABLED_reset_notification] = false;
+   params->enabled[OVERLAY_PARAM_ENABLED_stats_paused] = false;
    params->fps_sampling_period = 500000000; /* 500ms */
    params->width = 0;
    params->height = 140;
@@ -896,6 +1078,24 @@ static void set_param_defaults(struct overlay_params *params){
    params->offset_y = 0;
    params->background_alpha = 0.5;
    params->alpha = 1.0;
+   params->sensor_background_alpha = -1.0f;
+   params->sensor_font_size = 0.0f;
+   params->sensor_group_font_size = 0.0f;
+   params->sensor_header_font_size = 0.0f;
+   params->graph_font_size = 0.0f;
+   params->sensor_row_spacing = 2.0f;
+   params->sensor_col_spacing = 12.0f;
+   params->sensor_group_spacing = 6.0f;
+   params->sensor_header_mode = "group";
+   params->sensor_unit_mode = "label";
+   params->fps_display_mode = "classic";
+   params->frametime_width = 0;
+   params->frametime_height = 0;
+   params->frametime_line_width = 1.5f;
+   params->frametime_bg_alpha = -1.0f;
+   params->frametime_scale_min = -1.0f;
+   params->frametime_scale_max = -1.0f;
+   params->frametime_samples = 200;
    params->fcat_screen_edge = 0;
    params->fcat_overlay_width = 24;
    params->time_format = "%T";
@@ -910,6 +1110,26 @@ static void set_param_defaults(struct overlay_params *params){
    params->text_color = 0xffffff;
    params->media_player_color = 0xffffff;
    params->network_color = 0xe07b85;
+   params->sensor_group_color = 0xffffffffu;
+   params->sensor_label_color = 0xffffffffu;
+   params->sensor_header_color = 0xffffffffu;
+   params->sensor_cur_color = 0xffffffffu;
+   params->sensor_min_color = 0xffffffffu;
+   params->sensor_max_color = 0xffffffffu;
+   params->sensor_avg_color = 0xffffffffu;
+   params->fps_value_color = 0xffffffffu;
+   params->frametime_value_color = 0xffffffffu;
+   params->status_color = 0x7ce88c;
+   params->text_shadow_color = 0x000000;
+   params->has_sensor_group_color = false;
+   params->has_sensor_label_color = false;
+   params->has_sensor_header_color = false;
+   params->has_sensor_cur_color = false;
+   params->has_sensor_min_color = false;
+   params->has_sensor_max_color = false;
+   params->has_sensor_avg_color = false;
+   params->has_fps_value_color = false;
+   params->has_frametime_value_color = false;
    params->media_player_name = "";
    params->font_scale = 1.0f;
    params->wine_color = 0xeb5b5b;
@@ -979,6 +1199,9 @@ parse_overlay_config(struct overlay_params *params,
    params->toggle_hud_position = { XKB_KEY_Shift_R, XKB_KEY_F11 };
    params->toggle_preset = { XKB_KEY_Shift_R, XKB_KEY_F10 };
    params->reset_fps_metrics = { XKB_KEY_Shift_R, XKB_KEY_F9};
+   params->reset_sensor_metrics = { XKB_KEY_Shift_R, XKB_KEY_F8};
+   params->reset_stats = { XKB_KEY_Control_L, XKB_KEY_Shift_L, XKB_KEY_F12 };
+   params->toggle_stats_pause = {};
    params->toggle_fps_limit = { XKB_KEY_Shift_L, XKB_KEY_F1 };
    params->toggle_logging = { XKB_KEY_Shift_L, XKB_KEY_F2 };
    params->reload_cfg = { XKB_KEY_Shift_L, XKB_KEY_F4 };
@@ -990,6 +1213,7 @@ parse_overlay_config(struct overlay_params *params,
    params->toggle_hud = { VK_F12 };
    params->toggle_preset = { VK_F10 };
    params->reset_fps_metrics = { VK_F9};
+   params->reset_sensor_metrics = { VK_F8};
    params->toggle_fps_limit = { VK_F3 };
    params->toggle_logging = { VK_F2 };
    params->reload_cfg = { VK_F4 };
@@ -1045,9 +1269,33 @@ parse_overlay_config(struct overlay_params *params,
       parse_overlay_env(params, env, true, false);
    }
 
+   if (params->options.find("fps_metrics") == params->options.end()) {
+      if (params->fps_display_mode != "classic") {
+         fpsmetrics = std::make_unique<fpsMetrics>(
+            std::vector<std::string>{"AVG", "MIN", "MAX", "FT_MIN", "FT_MAX", "FT_AVG"});
+      } else {
+         fpsmetrics.reset();
+      }
+   }
+
    // If fps_only param is enabled disable legacy_layout
    if (params->enabled[OVERLAY_PARAM_ENABLED_fps_only])
       params->enabled[OVERLAY_PARAM_ENABLED_legacy_layout] = false;
+
+   params->hardware_sensors.clear();
+#ifdef __linux__
+   if (params->enabled[OVERLAY_PARAM_ENABLED_sensor_table] &&
+       params->options.find("sensor_layout") == params->options.end()) {
+      params->sensor_layout = "table";
+   }
+   if (!params->enabled[OVERLAY_PARAM_ENABLED_legacy_layout] &&
+       !params->enabled[OVERLAY_PARAM_ENABLED_fps_only]) {
+      for (const auto& [key, value] : HUDElements.options) {
+         if (key == "sensor" && !value.empty() && value != "1")
+            params->hardware_sensors.push_back(value);
+      }
+   }
+#endif
 
    if (is_blacklisted())
       return;
@@ -1055,8 +1303,18 @@ parse_overlay_config(struct overlay_params *params,
    if (params->font_scale_media_player <= 0.f)
       params->font_scale_media_player = 0.55f;
 
+   params->has_sensor_group_color = (params->sensor_group_color != 0xffffffffu);
+   params->has_sensor_label_color = (params->sensor_label_color != 0xffffffffu);
+   params->has_sensor_header_color = (params->sensor_header_color != 0xffffffffu);
+   params->has_sensor_cur_color = (params->sensor_cur_color != 0xffffffffu);
+   params->has_sensor_min_color = (params->sensor_min_color != 0xffffffffu);
+   params->has_sensor_max_color = (params->sensor_max_color != 0xffffffffu);
+   params->has_sensor_avg_color = (params->sensor_avg_color != 0xffffffffu);
+   params->has_fps_value_color = (params->fps_value_color != 0xffffffffu);
+   params->has_frametime_value_color = (params->frametime_value_color != 0xffffffffu);
+
    // Convert from 0xRRGGBB to ImGui's format
-   std::array<unsigned *, 24> colors = {
+   std::array<unsigned *, 35> colors = {
       &params->cpu_color,
       &params->gpu_color,
       &params->vram_color,
@@ -1081,6 +1339,17 @@ parse_overlay_config(struct overlay_params *params,
       &params->fps_color[2],
       &params->text_outline_color,
       &params->network_color,
+      &params->sensor_group_color,
+      &params->sensor_label_color,
+      &params->sensor_header_color,
+      &params->sensor_cur_color,
+      &params->sensor_min_color,
+      &params->sensor_max_color,
+      &params->sensor_avg_color,
+      &params->fps_value_color,
+      &params->frametime_value_color,
+      &params->status_color,
+      &params->text_shadow_color,
    };
 
    for (auto color : colors){
@@ -1093,6 +1362,14 @@ parse_overlay_config(struct overlay_params *params,
 
    params->table_columns = std::max(1u, std::min(64u, params->table_columns));
 
+   // If secondary font size not set, compute it from main font_size
+   if (!params->font_size_secondary) {
+      float coeff = params->no_small_font ? 1 : 0.55;
+      params->font_size_secondary = params->font_size * coeff;
+   }
+
+   params->auto_width = (params->width == 0);
+
    //increase hud width if io read and write
    if (!params->width && !params->enabled[OVERLAY_PARAM_ENABLED_horizontal]) {
       params->width = params->font_size * params->font_scale * params->table_columns * 4.6;
@@ -1104,12 +1381,36 @@ parse_overlay_config(struct overlay_params *params,
       // Treat it like hud would need to be ~7 characters wider with default font.
       if (params->no_small_font)
          params->width += 7 * params->font_size * params->font_scale;
-   }
 
-   // If secondary font size not set, compute it from main font_size
-   if (!params->font_size_secondary) {
-      float coeff = params->no_small_font ? 1 : 0.55;
-      params->font_size_secondary = params->font_size * coeff;
+      params->classic_width = params->width;
+
+#ifdef __linux__
+      if ((!params->hardware_sensors.empty() && params->enabled[OVERLAY_PARAM_ENABLED_show_sensors]) ||
+          params->fps_display_mode != "classic") {
+         const unsigned stat_cols =
+             (params->enabled[OVERLAY_PARAM_ENABLED_sensor_show_current] ? 1u : 0u) +
+             (params->enabled[OVERLAY_PARAM_ENABLED_sensor_show_min] ? 1u : 0u) +
+             (params->enabled[OVERLAY_PARAM_ENABLED_sensor_show_max] ? 1u : 0u) +
+             (params->enabled[OVERLAY_PARAM_ENABLED_sensor_show_avg] ? 1u : 0u);
+         const unsigned effective_cols = std::max(1u, stat_cols);
+         if (params->sensor_layout == "table" || params->enabled[OVERLAY_PARAM_ENABLED_sensor_table] ||
+             params->fps_display_mode != "classic" || effective_cols > 1) {
+            const unsigned panel_cols = (params->sensor_layout == "table" || params->enabled[OVERLAY_PARAM_ENABLED_sensor_table])
+                ? std::clamp(params->sensor_columns, 1u, 4u) : 1u;
+            const float eff_sensor_fs = params->sensor_font_size > 0.0f
+                ? params->sensor_font_size
+                : std::min(params->font_size, params->font_size_secondary);
+            const float base_chars = (params->sensor_unit_mode == "column") ? 14.5f : 12.5f;
+            const float per_col_chars = (params->sensor_unit_mode == "value") ? 4.0f : 3.5f;
+            const unsigned spacing_slots = effective_cols + 1 + (params->sensor_unit_mode == "column" ? 1u : 0u);
+            const float per_panel = eff_sensor_fs * params->font_scale * (base_chars + per_col_chars * effective_cols) +
+                params->sensor_col_spacing * params->font_scale * spacing_slots;
+            const unsigned needed = static_cast<unsigned>(per_panel * panel_cols + 24.0f * params->font_scale);
+            if (needed > params->width)
+               params->width = needed;
+         }
+      }
+#endif
    }
 
    params->font_params_hash = get_hash(params->font_size,
@@ -1119,7 +1420,11 @@ parse_overlay_config(struct overlay_params *params,
                                  params->font_file_text,
                                  params->font_glyph_ranges,
                                  params->font_scale,
-                                 params->font_size_secondary
+                                 params->font_size_secondary,
+                                 params->sensor_font_size,
+                                 params->sensor_group_font_size,
+                                 params->sensor_header_font_size,
+                                 params->graph_font_size
                                 );
 
    // check if user specified an env for fps limiter instead
@@ -1245,6 +1550,11 @@ parse_overlay_config(struct overlay_params *params,
          HUDElements.sort_elements(option);
       }
    }
+
+   if (params->options.find("stats_paused") != params->options.end())
+      set_stats_paused(params->enabled[OVERLAY_PARAM_ENABLED_stats_paused]);
+   else
+      set_stats_paused(HUDElements.stats_paused);
 }
 
 std::shared_ptr<overlay_params> get_params() {

@@ -80,7 +80,7 @@ static void writeSummary(string filename){
   SPDLOG_DEBUG("Writing summary log file [{}]", filename);
   std::ofstream out(filename, ios::out | ios::app);
   if (out){
-    out << "0.1% Min FPS," << "1% Min FPS," << "97% Percentile FPS," 
+    out << "0.1% Min FPS," << "1% Min FPS," << "97% Percentile FPS,"
         << "Average FPS," << "GPU Load," << "CPU Load," << "Average Frame Time,"
         << "Average GPU Temp," << "Average CPU Temp," << "Average VRAM Used,"
         << "Average RAM Used," << "Average Swap Used," << "Peak GPU Load,"
@@ -183,7 +183,7 @@ static void writeSummary(string filename){
 }
 
 static void writeFileHeaders(ofstream& out){
-    auto params = get_params();  
+    auto params = get_params();
     if (params->enabled[OVERLAY_PARAM_ENABLED_log_versioning]){
       printf("log versioning");
       out << "v1" << endl;
@@ -369,11 +369,12 @@ void Logger::calculate_benchmark_data(){
   auto params = get_params();
   if (!params->fps_metrics.empty())
     metrics = params->fps_metrics;
-    
+
   fpsmetrics = std::make_unique<fpsMetrics>(metrics, fps_values);
   auto metrics_copy = fpsmetrics->copy_metrics();
   for (auto& metric : metrics_copy)
-    benchmark.percentile_data.push_back({metric.display_name, metric.value});
+    if (!metric.milliseconds && std::isfinite(metric.value))
+      benchmark.percentile_data.push_back({metric.display_name, metric.value});
 
   fpsmetrics.reset();
 }

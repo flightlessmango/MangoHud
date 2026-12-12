@@ -141,6 +141,7 @@ struct CPUPowerData_rapl : public CPUPowerData {
 
    FILE* energyCounterFile {nullptr};
    uint64_t lastCounterValue;
+   uint64_t maxEnergyRange = 0;
    Clock::time_point lastCounterValueTime;
 };
 
