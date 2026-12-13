@@ -33,7 +33,9 @@ struct LegacyGPUWrapper::Impl {
         }
     }
 
-    ~Impl() {}
+    ~Impl() {
+        gpu->stop_polling();
+    }
 
     std::unique_ptr<GPU> gpu;
 
