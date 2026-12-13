@@ -1,4 +1,5 @@
 #pragma once
+#include "work_signal.h"
 #include <algorithm>
 #include "../render/colors.h"
 #include <cstdint>
@@ -17,12 +18,7 @@
 #include "../render/renderer.h"
 #include "protocol.h"
 #include <poll.h>
-#if defined(HAVE_LIBSYSTEMD)
-#include <systemd/sd-bus.h>
-#elif defined(HAVE_LIBELOGIND)
-#include <elogind/sd-bus.h>
-#endif
-#include <sys/eventfd.h>
+#include <sd-bus.h>
 
 constexpr size_t   FT_MAX = 200;
 constexpr uint64_t KEEP_NS = 500000000ULL;
@@ -176,6 +172,7 @@ public:
     uint32_t resolutionWidth = 0;
     uint32_t resolutionHeight = 0;
     HDR hdr;
+    int32_t anti_lag_status = -1;
     std::vector<std::string> focused_seats;
     bool x11_focused = false;
     std::string wayland_display;
@@ -223,11 +220,7 @@ private:
     sd_bus_slot* spdlog_slot = nullptr;
     sd_bus_slot* frame_slot = nullptr;
     sd_bus_slot* import_failed_slot = nullptr;
-    sd_event* event = nullptr;
-    sd_event_source* stop_src = nullptr;
-    sd_event_source* work_src = nullptr;
-    int stop_eventfd = -1;
-    int work_eventfd = -1;
+    WorkSignal work_signal;
     std::mutex work_mtx;
     std::queue<std::packaged_task<void()>> work_q;
     std::shared_ptr<spdlog::logger> logger;
@@ -248,18 +241,14 @@ private:
     static int on_frame(sd_bus_message* m, void* userdata, sd_bus_error*);
     static int on_import_failed(sd_bus_message* m, void* userdata, sd_bus_error*);
     static int on_bus_disconnected(sd_bus_message *m, void *userdata, sd_bus_error *ret_error);
-    static int on_stop_event(sd_event_source *s, int fd, uint32_t revents, void *userdata);
-    static int on_work_event(sd_event_source *s, int fd, uint32_t revents, void *userdata);
+    void process_work();
     template <class F>
     void post(F&& fn) {
         {
             std::lock_guard<std::mutex> lock(work_mtx);
             work_q.emplace(std::forward<F>(fn));
         }
-
-        uint64_t one = 1;
-        ssize_t n = write(work_eventfd, &one, sizeof(one));
-        (void)n;
+        work_signal.notify();
     }
     void wait_on_fences();
 };

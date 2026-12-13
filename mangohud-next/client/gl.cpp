@@ -448,10 +448,12 @@ OverlayGL::OverlayGL(Display* xdpy_, std::shared_ptr<IPCClient> ipc_) : xdpy(xdp
         SPDLOG_DEBUG("OpenGL renderer: unknown");
 
     if (!ipc->waylandSurface) {
-        ipc->renderMinor = renderer;
-        ipc->pEngineName = pEngineName;
+        auto info = ipc->get_client_info();
+        info.renderMinor = renderer;
+        info.engineName = pEngineName;
         if (const GLubyte* gpu_name = glGetString(GL_RENDERER))
-            ipc->gpuName = clean_gpu_name(reinterpret_cast<const char*>(gpu_name));
+            info.gpuName = clean_gpu_name(reinterpret_cast<const char*>(gpu_name));
+        ipc->set_client_info(std::move(info));
     }
     ipc->start(4);
 }

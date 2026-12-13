@@ -1,4 +1,7 @@
+#include <signal.h>
 #include <cstdint>
+#include <cstdlib>
+#include <cerrno>
 #include <algorithm>
 #include <vector>
 #include <drm/drm_fourcc.h>
@@ -14,6 +17,48 @@
 #include "../server/config.h"
 #include "../server/server.h"
 #include "../server/common/helpers.hpp"
+
+static int open_user_bus(sd_bus** ret) {
+    const char* address = std::getenv("DBUS_SESSION_BUS_ADDRESS");
+    std::string fallback;
+    if (!address) {
+        const char* runtime = std::getenv("XDG_RUNTIME_DIR");
+        if (!runtime)
+            return -ENOENT;
+
+        constexpr char hex[] = "0123456789abcdef";
+        fallback = "unix:path=";
+        for (const unsigned char c : std::string(runtime)) {
+            if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') ||
+                (c >= 'A' && c <= 'Z') || c == '_' || c == '-' || c == '/' || c == '.') {
+                fallback += c;
+            } else {
+                fallback += '%';
+                fallback += hex[c >> 4];
+                fallback += hex[c & 0xf];
+            }
+        }
+        fallback += "/bus";
+        address = fallback.c_str();
+    }
+
+    sd_bus* connection = nullptr;
+    int r = sd_bus_new(&connection);
+    if (r >= 0)
+        r = sd_bus_set_address(connection, address);
+    if (r >= 0)
+        r = sd_bus_set_bus_client(connection, 1);
+    if (r >= 0)
+        r = sd_bus_set_trusted(connection, 1);
+    if (r >= 0)
+        r = sd_bus_start(connection);
+    if (r < 0) {
+        sd_bus_unref(connection);
+        return r;
+    }
+    *ret = connection;
+    return 0;
+}
 
 IPCServer::IPCServer(MangoHudServer* server_) : server(server_) {
     SPDLOG_DEBUG("init IPCServer");
@@ -61,11 +106,7 @@ int IPCServer::on_preflight(sd_bus_message* message, void* userdata, sd_bus_erro
     if (result <= 0)
         return result < 0 ? result : -EINVAL;
 
-    bool excluded;
-    {
-        std::lock_guard lock(self->server->config->m);
-        excluded = self->server->config->is_blacklisted(name);
-    }
+    const bool excluded = self->server->config->is_blacklisted(name);
     return sd_bus_reply_method_return(message, "bt", static_cast<int>(excluded), uint64_t(MANGOHUD_IPC_ABI_HASH));
 }
 
@@ -163,19 +204,10 @@ int IPCServer::on_request_fd(sd_bus_message *m, void *userdata, sd_bus_error *) 
         return r;
     }
 
-    int server_fd2 = dup(server_fd);
-    if (server_fd2 < 0) {
-        sd_bus_unref(client_bus);
-        close(server_fd);
-        close(client_fd);
-        return -errno;
-    }
-
-    r = sd_bus_set_fd(client_bus, server_fd, server_fd2);
+    r = sd_bus_set_fd(client_bus, server_fd, server_fd);
     if (r < 0) {
         sd_bus_unref(client_bus);
         close(server_fd);
-        close(server_fd2);
         close(client_fd);
         return r;
     }
@@ -184,7 +216,6 @@ int IPCServer::on_request_fd(sd_bus_message *m, void *userdata, sd_bus_error *) 
     if (r < 0) {
         sd_bus_unref(client_bus);
         close(client_fd);
-        close(server_fd);
         return r;
     }
 
@@ -225,6 +256,26 @@ int IPCServer::on_get_system(sd_bus_message *m, void *userdata, sd_bus_error *) 
     return sd_bus_reply_method_return(m, "s", json.c_str());
 }
 
+int IPCServer::on_set_option(sd_bus_message* message, void* userdata, sd_bus_error* error) {
+    auto* self = static_cast<IPCServer*>(userdata);
+    self->record_server_request();
+    const char* key = nullptr;
+    const char* value = nullptr;
+    int result = sd_bus_message_read(message, "ss", &key, &value);
+    if (result <= 0)
+        return result < 0 ? result : -EINVAL;
+
+    if (auto reason = self->server->config->set_option(key, value)) {
+        SPDLOG_ERROR("{}", *reason);
+        return sd_bus_error_setf(error, SD_BUS_ERROR_INVALID_ARGS, "%s", reason->c_str());
+    }
+    if (std::string_view(key) == "no_display")
+        self->server->update_visibility();
+    for (const auto& client : snapshot(self->clients, self->clients_mtx))
+        client->send_config();
+    return sd_bus_reply_method_return(message, "");
+}
+
 int IPCServer::on_hide_hud(sd_bus_message *m, void *userdata, sd_bus_error *) {
     auto *self = static_cast<IPCServer *>(userdata);
     self->record_server_request();
@@ -254,12 +305,13 @@ void IPCServer::dbus_thread() {
         SD_BUS_METHOD("preflight", "s", "bt", IPCServer::on_preflight, SD_BUS_VTABLE_UNPRIVILEGED),
         SD_BUS_METHOD("get_clients", "", "s", IPCServer::on_get_clients, SD_BUS_VTABLE_UNPRIVILEGED),
         SD_BUS_METHOD("get_system", "", "s", IPCServer::on_get_system, SD_BUS_VTABLE_UNPRIVILEGED),
+        SD_BUS_METHOD("set_option", "ss", "", IPCServer::on_set_option, SD_BUS_VTABLE_UNPRIVILEGED),
         SD_BUS_METHOD("hide_hud", "b", "", IPCServer::on_hide_hud, SD_BUS_VTABLE_UNPRIVILEGED),
         SD_BUS_METHOD("toggle_hud", "", "b", IPCServer::on_toggle_hud, SD_BUS_VTABLE_UNPRIVILEGED),
         SD_BUS_VTABLE_END
     };
 
-    int r = sd_bus_open_user(&bus);
+    int r = open_user_bus(&bus);
     if (r >= 0)
         r = sd_bus_add_object_vtable(bus, &slot, kObjPath, kIface, vtable, this);
     if (r >= 0)

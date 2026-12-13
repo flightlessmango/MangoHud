@@ -72,6 +72,7 @@ Install necessary development packages.
 - or gcc-multilib, g++-multilib for 32-bit support
 - meson >=0.54
 - ninja (ninja-build)
+- gperf (for the bundled basu library)
 - glslang
 - Vulkan loader (libvulkan-dev)
 - libGL/libEGL (libglvnd, libgl-dev, libegl-dev, mesa-common-dev, mesa-libGL-devel etc)

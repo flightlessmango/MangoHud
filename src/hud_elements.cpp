@@ -1019,9 +1019,8 @@ void HudElements::media_player(){
     ImguiNextColumnFirstItem();
     uint32_t f_idx = (HUDElements.sw_stats->n_frames - 1) % ARRAY_SIZE(HUDElements.sw_stats->frames_stats);
     uint64_t frame_timing = HUDElements.sw_stats->frames_stats[f_idx].stats[OVERLAY_PLOTS_frame_timing];
-    ImFont scaled_font = *HUDElements.sw_stats->font_text;
-    scaled_font.Scale = HUDElements.params->font_scale_media_player;
-    ImGui::PushFont(&scaled_font);
+    ImGui::PushFont(HUDElements.sw_stats->font_text,
+                    HUDElements.sw_stats->font_text->LegacySize * HUDElements.params->font_scale_media_player);
     {
         std::unique_lock<std::mutex> lck(main_metadata.mtx, std::try_to_lock);
         if (lck.owns_lock())

@@ -1,4 +1,5 @@
 #pragma once
+#include "imgui.h"
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #define GL_GLEXT_PROTOTYPES 1

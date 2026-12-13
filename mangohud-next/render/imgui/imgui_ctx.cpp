@@ -35,6 +35,7 @@ static void draw_graph(const TextCell& cell, const ImRect& content, ImVec2 origi
         if (ImGui::BeginChild("graph", size, false,
                               ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground)) {
             ImPlot::PushStyleVar(ImPlotStyleVar_PlotPadding, {0, 0});
+            ImPlot::PushStyleVar(ImPlotStyleVar_PlotBorderSize, 0.0f);
             ImPlot::PushStyleColor(ImPlotCol_PlotBg, {0, 0, 0, 0});
             ImPlot::PushStyleColor(ImPlotCol_FrameBg, {0, 0, 0, 0});
             if (ImPlot::BeginPlot("frametimes", size,
@@ -77,7 +78,7 @@ static void draw_graph(const TextCell& cell, const ImRect& content, ImVec2 origi
                 ImPlot::EndPlot();
             }
             ImPlot::PopStyleColor(2);
-            ImPlot::PopStyleVar();
+            ImPlot::PopStyleVar(2);
         }
         ImGui::EndChild();
         ImGui::PopStyleVar();
@@ -574,28 +575,31 @@ bool ImGuiCtx::draw(uint32_t w, uint32_t h, Resolution& size, BufferSet* buf, Ba
     }
 
     std::vector<HudWindow> windows;
+    std::string font_path;
     {
         std::lock_guard lock(hud_m);
         windows = hud->windows;
+        font_path = hud->font;
     }
     ImGui::SetCurrentContext(imgui);
     ImPlot::SetCurrentContext(implot);
     ImVec2 font_extent{};
-    for (auto& window : windows)
-        font_extent = ImMax(font_extent, prepare_hud_fonts(window.table, *fonts));
 
     ImGuiIO& io = ImGui::GetIO();
     io.DisplaySize = {float(w), float(h)};
 
-    ImGui::NewFrame();
     if (backend == Backend::EGL)
         ImGui_ImplOpenGL3_NewFrame();
+    else
+        ImGui_ImplVulkan_NewFrame();
+    ImGui::NewFrame();
 
     float max_x = 0.0f;
     float max_y = 0.0f;
     for (std::size_t i = 0; i < windows.size(); i++) {
         HudWindow& window = windows[i];
-        const auto layout = layout_hud(window.table, *fonts);
+        const auto layout = layout_hud(window.table, *fonts, font_path);
+        font_extent = ImMax(font_extent, layout.font_extent);
         const uint32_t window_w = std::ceil(layout.size.x);
         const uint32_t window_h = std::ceil(layout.size.y);
         const std::string name = "HUD##" + std::to_string(i);

@@ -28,6 +28,9 @@ int AMDGPU::get_load() {
     if (metrics_available && gpu_metrics.valid) {
         // some GPUs report load as centipercent
         if (gpu_metrics.metrics.gpu_load_percent > 100)
+            gpu_load_needs_dividing = true;
+
+        if (gpu_load_needs_dividing)
             return gpu_metrics.metrics.gpu_load_percent / 100;
 
         return gpu_metrics.metrics.gpu_load_percent;

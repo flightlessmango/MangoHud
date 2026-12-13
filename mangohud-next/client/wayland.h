@@ -204,10 +204,8 @@ public:
     Wayland(std::shared_ptr<IPCClient> ipc_) :
         ctx({this, Wayland::on_global, Wayland::on_global_remove}),
         ipc(std::move(ipc_)) {
-        if (ipc) {
+        if (ipc)
             ipc->waylandSurface = true;
-            ipc->start(4);
-        }
     }
 
     ~Wayland();

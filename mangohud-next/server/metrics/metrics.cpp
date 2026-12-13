@@ -190,7 +190,8 @@ static std::string metric_history_to_json(const MetricHistoryTable::mapped_type&
         return out;
 }
 
-Metrics::Metrics(IPCServer& ipc, std::shared_ptr<Config> cfg_) : cfg(cfg_), ipc(ipc) {
+Metrics::Metrics(IPCServer& ipc, std::shared_ptr<Config> cfg_, CPU& cpu_)
+: cfg(cfg_), ipc(ipc), cpu(cpu_) {
     client_thread     = std::thread(&Metrics::update_client, this);
     pthread_setname_np(client_thread.native_handle(), "update_client");
     thread            = std::thread(&Metrics::update, this);
@@ -239,6 +240,7 @@ void Metrics::update() {
             }
         }
 
+        cpu.set_custom_temp_sensor(cfg->get<std::string>("cpu_sensor"));
         cpu.poll();
         auto cpu_metrics = cpu.get_info();
         new_metrics["CPU"]["LOAD"] = {cpu_metrics.load, "%"};
@@ -270,6 +272,9 @@ void Metrics::update() {
         auto ram_metrics = get_ram_info();
         for (auto& [k, v] : ram_metrics)
             new_metrics["RAM"][to_uppercase(k)] = {v, "GiB"};
+
+        if (auto ram_temp = get_ram_temp())
+            new_metrics["RAM"]["TEMP"] = {*ram_temp, "°C"};
 
         {
             std::lock_guard lock(m);
@@ -323,6 +328,7 @@ void Metrics::update_client() {
             metrics["ENGINE_NAME"] = {engine_name(client->pEngineName)};
             metrics["VULKAN_DRIVER"] = {client->vulkanDriver};
             metrics["HDR"] = {client->hdr.status()};
+            metrics["ANTI_LAG"] = {client->anti_lag_status == 1 ? "ON" : "OFF"};
             metrics["FOCUSED"] = {client->focused() ? "true" : "false"};
             metrics["FOCUSED_SEATS"] = {join_strings(client->focused_seats, ",")};
             if (client->resolutionWidth && client->resolutionHeight)
@@ -605,7 +611,7 @@ void Metrics::populate_tables(const std::vector<std::shared_ptr<Client>>& client
 
     HudConfig local;
     {
-        std::lock_guard lock(cfg->m);
+        std::shared_lock lock(cfg->m);
         local = *cfg->hud;
     }
 
@@ -620,6 +626,7 @@ void Metrics::populate_tables(const std::vector<std::shared_ptr<Client>>& client
             continue;
 
         HudConfig out;
+        out.font = cfg->get<std::string>("font");
         out.windows.clear();
         out.windows.reserve(local.windows.size());
 
@@ -637,9 +644,10 @@ void Metrics::populate_tables(const std::vector<std::shared_ptr<Client>>& client
 
 void Metrics::assign_values(hudTable* t, pid_t pid, hudTable* render_table) {
     render_table->rows.clear();
+    render_table->font = t->font;
     render_table->cols = t->cols;
     render_table->padding = t->padding;
-    render_table->font_size = t->font_size;
+    render_table->font_size = cfg->get<int>("font_size");
     render_table->col_gap = t->col_gap;
     render_table->row_gap = t->row_gap;
     render_table->debug_cell_boxes = t->debug_cell_boxes;

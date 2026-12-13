@@ -497,7 +497,6 @@ static bool render(GLFWwindow* window, overlay_params& real_params) {
     {
         sw_stats.font_params_hash = params.font_params_hash;
         create_fonts(nullptr, params, sw_stats.font_small, sw_stats.font_text, sw_stats.font_secondary);
-        ImGui_ImplOpenGL3_CreateFontsTexture();
     }
     ImGui_ImplGlfw_NewFrame();
     ImGui_ImplOpenGL3_NewFrame();

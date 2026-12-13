@@ -1,4 +1,5 @@
 #pragma once
+#include "work_signal.h"
 #include <array>
 #include <deque>
 #include "imgui.h"
@@ -49,10 +50,15 @@ public:
     Fdinfo fdinfo;
     std::atomic<float> fps_limit{0};
     std::atomic<uint32_t> refresh_ns{7'000'000};
-    int64_t renderMinor = -1;
-    std::string pEngineName;
-    std::string vulkanDriver;
-    std::string gpuName;
+    struct ClientInfo {
+        int64_t renderMinor = -1;
+        std::string engineName;
+        std::string vulkanDriver;
+        std::string gpuName;
+    };
+
+    void set_client_info(ClientInfo info);
+    ClientInfo get_client_info() const;
     std::string waylandDisplay;
     bool inject_output() const { return inject_output_.load(std::memory_order_acquire); }
     bool layer_output() const { return layer_output_.load(std::memory_order_acquire); }
@@ -88,6 +94,7 @@ public:
     }
 
     std::atomic<bool> x11_focused{false};
+    std::atomic<int32_t> anti_lag_status{-1};
 
     bool set_focused_seats(std::vector<std::string> seats) {
         std::lock_guard lock(focused_seats_mtx);
@@ -142,6 +149,8 @@ public:
     }
 
 private:
+    mutable std::mutex client_info_mtx;
+    ClientInfo client_info;
     std::atomic<bool> layer_output_{true};
     std::atomic<bool> inject_output_{false};
     Backend api = Backend::NONE;
@@ -160,8 +169,6 @@ private:
     std::vector<std::string> focused_seats;
     std::mutex sync_mtx;
     std::chrono::steady_clock::time_point last_hud_frame{};
-    std::atomic<bool> stop_wait {false};
-    std::thread wait_thread;
 
     std::mutex bus_mtx;
     sd_bus* bus = nullptr;
@@ -171,15 +178,13 @@ private:
     sd_bus_slot* frame_slot = nullptr;
     sd_bus_slot* incompatible_slot = nullptr;
     sd_bus_slot* disconnected_slot = nullptr;
-    int wake_fd = -1;
     int socket_fd = -1;
     std::shared_ptr<spdlog::logger> logger;
     std::deque<ready_frame> frame_queue;
-    int work_eventfd = -1;
+    WorkSignal work_signal;
     std::mutex work_mtx;
     std::queue<std::packaged_task<void()>> work_q;
-    sd_event* event = nullptr;
-    sd_event_source* work_src = nullptr;
+    bool bus_failed = false;
     uint32_t resolution_width = 0;
     uint32_t resolution_height = 0;
     uint32_t sent_resolution_width = 0;
@@ -200,19 +205,15 @@ private:
     int push_queue();
     bool send_resolution_signal(uint32_t width, uint32_t height);
     int request_fd_from_server();
-    static int on_work_event(sd_event_source *s, int fd, uint32_t revents, void *userdata);
+    void process_work();
     template <class F>
     void post(F&& fn) {
         {
             std::lock_guard<std::mutex> lock(work_mtx);
             work_q.emplace(std::forward<F>(fn));
         }
-
-        uint64_t one = 1;
-        ssize_t n = write(work_eventfd, &one, sizeof(one));
-        (void)n;
+        work_signal.notify();
     }
-    void sync_wait();
 };
 
 class spdlogSink final : public spdlog::sinks::base_sink<std::mutex>  {

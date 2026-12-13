@@ -146,6 +146,7 @@ struct HudTableRow {
 };
 
 struct hudTable {
+    std::string font;
     float padding = 0.0f;
     int cols = 0;
     int font_size = 24;
@@ -163,6 +164,7 @@ struct HudWindow {
 };
 
 struct HudConfig {
+    std::string font = "default";
     std::vector<HudWindow> windows;
 
     HudConfig() {

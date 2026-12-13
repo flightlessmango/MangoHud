@@ -35,7 +35,7 @@ using MetricHistoryTable = std::unordered_map<
 class Metrics {
 public:
     std::shared_ptr<Config> cfg;
-    Metrics(IPCServer& ipc, std::shared_ptr<Config> cfg_);
+    Metrics(IPCServer& ipc, std::shared_ptr<Config> cfg_, CPU& cpu_);
     void update();
     Metric get(const char* a, const char* b, const pid_t pid);
     MetricHistory get_history(const char* a, const char* b, const pid_t pid);
@@ -58,7 +58,7 @@ public:
 private:
     IPCServer& ipc;
     GPUS gpus;
-    CPU cpu;
+    CPU& cpu;
     std::mutex m;
     std::thread thread;
     std::thread client_thread;
