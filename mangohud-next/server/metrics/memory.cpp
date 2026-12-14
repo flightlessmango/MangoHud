@@ -86,18 +86,19 @@ std::map<std::string, float> get_process_memory(pid_t pid)
 
 std::optional<int> get_ram_temp()
 {
-    // each DDR5 module has its own spd5118 sensor, report the hottest one
+    // each DDR4/5 module has its own jc42/spd5118 sensor, report the hottest one
     static const std::vector<std::string> sensors = [] {
         std::vector<std::string> ret;
         std::error_code ec;
 
         for (const auto& entry : std::filesystem::directory_iterator("/sys/class/hwmon", ec)) {
             if (read_line(entry.path().string() + "/name") == "spd5118")
+            if (read_line(entry.path().string() + "/name") == "spd5118" or read_line(entry.path().string() + "/name") == "jc42")
                 ret.push_back(entry.path().string() + "/temp1_input");
         }
 
         if (ret.empty())
-            SPDLOG_DEBUG("no spd5118 ram temperature sensors found");
+            SPDLOG_ERROR("failed to find known ram temp sensors");
 
         return ret;
     }();
