@@ -5,9 +5,11 @@
 #include "backends/imgui_impl_opengl3.h"
 #include "vk.h"
 #include "egl.h"
-
+#include <cstdio>
 #include <algorithm>
 #include <cmath>
+#include <limits>
+#include <string>
 
 static void draw_text(const HudText& run, ImVec2 origin) {
     if (run.text.empty())
@@ -38,14 +40,41 @@ static void draw_graph(const TextCell& cell, const ImRect& content, ImVec2 origi
             ImPlot::PushStyleColor(ImPlotCol_FrameBg, {0, 0, 0, 0});
             if (ImPlot::BeginPlot("frametimes", size,
                                   ImPlotFlags_CanvasOnly | ImPlotFlags_NoInputs)) {
-                ImPlot::SetupAxes(nullptr, nullptr, ImPlotAxisFlags_NoDecorations,
+                ImPlot::SetupAxes(nullptr, nullptr,
+                                  ImPlotAxisFlags_NoDecorations,
                                   ImPlotAxisFlags_NoDecorations);
-                ImPlot::SetupAxisScale(
-                    ImAxis_Y1, [](double v, void*) { return std::min(v, 49.9); },
-                    [](double v, void*) { return v; });
-                ImPlot::SetupAxesLimits(0, 200, 0, 50, ImGuiCond_Always);
+                if (cell.graph_min && cell.graph_max) {
+                    ImPlot::SetupAxisLimits(
+                        ImAxis_Y1,
+                        *cell.graph_min,
+                        *cell.graph_max,
+                        ImGuiCond_Always);
+                }
+                if (!cell.timestamps.empty() &&
+                    cell.timestamps.size() == cell.data.size()) {
+                    // Historical scalar metrics: use elapsed time as the X axis.
+                    double x_min = cell.timestamps.front();
+                double x_max = cell.timestamps.back();
+
+                // Give a single-sample graph a visible X range.
+                if (x_min == x_max) {
+                    x_min -= 250.0;
+                    x_max += 250.0;
+                }
+
+                ImPlot::SetupAxisLimits(ImAxis_X1, x_min, x_max, ImGuiCond_Always);
                 ImPlot::SetNextLineStyle({0, 1, 0, 1}, 2);
-                ImPlot::PlotLine("frametime", cell.data.data(), cell.data.size());
+                ImPlot::PlotLine("metric", cell.timestamps.data(),
+                                 cell.data.data(), static_cast<int>(cell.data.size()));
+                    } else {
+                        // Existing frametime graph behavior.
+                        ImPlot::SetupAxisScale(
+                            ImAxis_Y1, [](double v, void*) { return std::min(v, 49.9); },
+                                               [](double v, void*) { return v; });
+                        ImPlot::SetupAxesLimits(0, 200, 0, 50, ImGuiCond_Always);
+                        ImPlot::SetNextLineStyle({0, 1, 0, 1}, 2);
+                        ImPlot::PlotLine("frametime", cell.data.data(), cell.data.size());
+                    }
                 ImPlot::EndPlot();
             }
             ImPlot::PopStyleColor(2);
@@ -57,9 +86,350 @@ static void draw_graph(const TextCell& cell, const ImRect& content, ImVec2 origi
     ImGui::PopID();
 }
 
+static int format_graph_axis(
+    double value, char* buff, int size, void*)
+{
+    int written = std::snprintf(buff, size, "%.1f", value);
+
+    if (written < 0 || written >= size)
+        return written;
+
+    // Remove unnecessary trailing zeroes.
+    char* end = buff + written;
+
+    while (end > buff && *(end - 1) == '0')
+        --end;
+
+    if (end > buff && *(end - 1) == '.')
+        --end;
+
+    *end = '\0';
+
+    return static_cast<int>(end - buff);
+}
+
+static void draw_graph(const GraphCell& cell, const ImRect& bounds, ImVec2 origin) {
+    ImGui::SetCursorScreenPos(origin + bounds.Min);
+    ImGui::PushID(&cell);
+
+    const ImVec2 size{bounds.GetWidth(), bounds.GetHeight()};
+
+    if (size.x > 0.0f && size.y > 0.0f) {
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0, 0});
+
+        if (ImGui::BeginChild(
+            "metric_graph", size, false,
+            ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground)) {
+            constexpr float label_width = 42.0f;
+        const ImVec2 plot_size{
+            std::max(0.0f, size.x - label_width),
+            size.y
+        };
+
+        ImPlot::PushStyleVar(ImPlotStyleVar_PlotPadding, {0, 0});
+        ImPlot::PushStyleColor(ImPlotCol_PlotBg, {0, 0, 0, 0});
+        ImPlot::PushStyleColor(ImPlotCol_FrameBg, {0, 0, 0, 0});
+
+        double display_y_min = 0.0;
+        double display_y_max = 0.0;
+        bool has_y_limits = false;
+
+        if (ImPlot::BeginPlot(
+            "metric_graph_plot", plot_size,
+            ImPlotFlags_CanvasOnly | ImPlotFlags_NoInputs)) {
+            ImPlot::SetupAxes(
+                nullptr,
+                nullptr,
+                ImPlotAxisFlags_NoDecorations,
+                ImPlotAxisFlags_NoLabel |
+                ImPlotAxisFlags_NoTickMarks |
+                ImPlotAxisFlags_NoTickLabels);
+                ImPlot::SetupAxisFormat(
+                    ImAxis_Y1, format_graph_axis);
+
+            if (!cell.data.empty()) {
+                const auto [data_min_it, data_max_it] =
+                std::minmax_element(cell.data.begin(), cell.data.end());
+
+                const double data_min = *data_min_it;
+                const double data_max = *data_max_it;
+                const double range = data_max - data_min;
+
+                const double padding =
+                range > 0.0
+                ? range * 0.05
+                : std::max(std::abs(data_min) * 0.05, 1.0);
+
+                const double y_min =
+                cell.min.value_or(static_cast<float>(data_min - padding));
+                const double y_max =
+                cell.max.value_or(static_cast<float>(data_max + padding));
+
+                display_y_min = y_min;
+                display_y_max = y_max;
+                has_y_limits = y_min < y_max;
+
+                if (has_y_limits) {
+                    ImPlot::SetupAxisLimits(
+                        ImAxis_Y1, y_min, y_max, ImGuiCond_Always);
+                }
+            }
+
+            if (!cell.timestamps.empty() &&
+                cell.timestamps.size() == cell.data.size()) {
+                double x_min = cell.timestamps.front();
+            double x_max = cell.timestamps.back();
+
+            if (x_min == x_max) {
+                x_min -= 250.0;
+                x_max += 250.0;
+            }
+
+            ImPlot::SetupAxisLimits(
+                ImAxis_X1, x_min, x_max, ImGuiCond_Always);
+            ImPlot::SetNextLineStyle({0, 1, 0, 1}, 2);
+            ImPlot::PlotLine(
+                "metric", cell.timestamps.data(), cell.data.data(),
+                             static_cast<int>(cell.data.size()));
+                } else if (!cell.series.empty()) {
+                    // Calculate shared Y-axis bounds across all series.
+                    double data_min = std::numeric_limits<double>::max();
+                    double data_max = std::numeric_limits<double>::lowest();
+
+                    double x_min = std::numeric_limits<double>::max();
+                    double x_max = std::numeric_limits<double>::lowest();
+
+                    bool has_data = false;
+                    bool has_timestamps = false;
+
+                    for (const auto& series : cell.series) {
+                        if (series.data.empty())
+                            continue;
+
+                        const auto [min_it, max_it] =
+                        std::minmax_element(series.data.begin(), series.data.end());
+
+                        data_min = std::min(data_min, static_cast<double>(*min_it));
+                        data_max = std::max(data_max, static_cast<double>(*max_it));
+                        has_data = true;
+
+                        if (series.timestamps.size() == series.data.size()) {
+                            x_min = std::min(x_min,
+                                             static_cast<double>(series.timestamps.front()));
+                            x_max = std::max(x_max,
+                                             static_cast<double>(series.timestamps.back()));
+                            has_timestamps = true;
+                        }
+                    }
+
+                    if (has_data) {
+                        const double range = data_max - data_min;
+
+                        const double padding =
+                        range > 0.0
+                        ? range * 0.05
+                        : std::max(std::abs(data_min) * 0.05, 1.0);
+
+                        const double y_min =
+                        cell.min.value_or(static_cast<float>(data_min - padding));
+                        const double y_max =
+                        cell.max.value_or(static_cast<float>(data_max + padding));
+
+                        display_y_min = y_min;
+                        display_y_max = y_max;
+                        has_y_limits = y_min < y_max;
+
+                        if (has_y_limits) {
+                            ImPlot::SetupAxisLimits(
+                                ImAxis_Y1, y_min, y_max, ImGuiCond_Always);
+                        }
+                    }
+
+                    if (has_timestamps) {
+                        if (x_min == x_max) {
+                            x_min -= 250.0;
+                            x_max += 250.0;
+                        }
+
+                        ImPlot::SetupAxisLimits(
+                            ImAxis_X1, x_min, x_max, ImGuiCond_Always);
+                    }
+
+                    // Plot each series using the shared axes.
+                    for (std::size_t i = 0; i < cell.series.size(); ++i) {
+                        const auto& series = cell.series[i];
+
+                        if (series.data.empty() ||
+                            series.timestamps.size() != series.data.size())
+                            continue;
+
+                        const std::string label =
+                        series.label.empty()
+                        ? series.ref.a + "." + series.ref.b
+                        : series.label;
+
+                        const std::string plot_id =
+                        label + "##series_" + std::to_string(i);
+
+                        const ImVec4 line_color = series.color.empty()
+                        ? ImPlot::GetColormapColor(static_cast<int>(i))
+                        : series.vec;
+
+                        // Draw the filled area first, underneath the line.
+                        if (series.fill) {
+                            ImVec4 fill_color = line_color;
+
+                            ImPlot::SetNextFillStyle(fill_color, 0.25f);
+
+                            const std::string fill_id =
+                            label + "##fill_" + std::to_string(i);
+
+                            ImPlot::PlotShaded(
+                                fill_id.c_str(),
+                                               series.timestamps.data(),
+                                               series.data.data(),
+                                               static_cast<int>(series.data.size()),
+                                               0.0);
+                        }
+
+                        // Draw the line over the fill.
+                        ImPlot::SetNextLineStyle(line_color, 2.0f);
+
+                        ImPlot::PlotLine(
+                            plot_id.c_str(),
+                                         series.timestamps.data(),
+                                         series.data.data(),
+                                         static_cast<int>(series.data.size()));
+                    }
+                } else {
+                    // Existing single-series renderer.
+                    if (!cell.data.empty()) {
+                        const auto [data_min_it, data_max_it] =
+                        std::minmax_element(cell.data.begin(), cell.data.end());
+
+                        const double data_min = *data_min_it;
+                        const double data_max = *data_max_it;
+                        const double range = data_max - data_min;
+
+                        const double padding =
+                        range > 0.0
+                        ? range * 0.05
+                        : std::max(std::abs(data_min) * 0.05, 1.0);
+
+                        const double y_min =
+                        cell.min.value_or(static_cast<float>(data_min - padding));
+                        const double y_max =
+                        cell.max.value_or(static_cast<float>(data_max + padding));
+
+                        display_y_min = y_min;
+                        display_y_max = y_max;
+                        has_y_limits = y_min < y_max;
+
+                        if (has_y_limits) {
+                            ImPlot::SetupAxisLimits(
+                                ImAxis_Y1, y_min, y_max, ImGuiCond_Always);
+                        }
+                    }
+
+                    if (!cell.timestamps.empty() &&
+                        cell.timestamps.size() == cell.data.size()) {
+                        double x_min = cell.timestamps.front();
+                    double x_max = cell.timestamps.back();
+
+                    if (x_min == x_max) {
+                        x_min -= 250.0;
+                        x_max += 250.0;
+                    }
+
+                    ImPlot::SetupAxisLimits(
+                        ImAxis_X1, x_min, x_max, ImGuiCond_Always);
+
+                    ImPlot::SetNextLineStyle({0, 1, 0, 1}, 2);
+                    ImPlot::PlotLine(
+                        "metric", cell.timestamps.data(), cell.data.data(),
+                                     static_cast<int>(cell.data.size()));
+                        } else if (!cell.data.empty()) {
+                            // Vector-based metrics, such as FRAMETIMES.
+                            ImPlot::SetupAxesLimits(0, 200, 0, 50, ImGuiCond_Always);
+                            display_y_min = 0.0;
+                            display_y_max = 50.0;
+                            has_y_limits = true;
+
+                            ImPlot::SetNextLineStyle({0, 1, 0, 1}, 2);
+                            ImPlot::PlotLine(
+                                "metric", cell.data.data(),
+                                             static_cast<int>(cell.data.size()));
+                        }
+                }
+
+                ImPlot::EndPlot();
+
+                if (has_y_limits) {
+                    char min_label[32];
+                    char max_label[32];
+
+                    format_graph_axis(
+                        display_y_min, min_label, sizeof(min_label), nullptr);
+
+                    format_graph_axis(
+                        display_y_max, max_label, sizeof(max_label), nullptr);
+
+                    auto* draw = ImGui::GetWindowDrawList();
+                    const float font_size = ImGui::GetFontSize() * 0.5f;
+                    const ImVec2 padding{3.0f, 1.0f};
+                    const ImVec2 child_pos = ImGui::GetWindowPos();
+                    const ImVec2 child_size = ImGui::GetWindowSize();
+
+                    const ImVec2 max_text_size =
+                    ImGui::GetFont()->CalcTextSizeA(
+                        font_size, FLT_MAX, 0.0f, max_label);
+                    const ImVec2 min_text_size =
+                    ImGui::GetFont()->CalcTextSizeA(
+                        font_size, FLT_MAX, 0.0f, min_label);
+
+                    const ImU32 text_color = IM_COL32(255, 255, 255, 190);
+                    const ImU32 outline_color = IM_COL32(0, 0, 0, 220);
+
+                    const ImVec2 max_pos{
+                        child_pos.x + child_size.x - max_text_size.x - padding.x,
+                        child_pos.y + padding.y
+                    };
+
+                    const ImVec2 min_pos{
+                        child_pos.x + child_size.x - min_text_size.x - padding.x,
+                        child_pos.y + child_size.y - min_text_size.y - padding.y
+                    };
+
+                    for (const auto& [label, pos] :
+                    {std::pair{max_label, max_pos},
+                    std::pair{min_label, min_pos}}) {
+                        draw->AddText(
+                            ImGui::GetFont(), font_size,
+                                      pos + ImVec2{1.0f, 1.0f}, outline_color, label);
+                        draw->AddText(
+                            ImGui::GetFont(), font_size, pos, text_color, label);
+                    }
+                }
+            }
+
+            ImPlot::PopStyleColor(2);
+            ImPlot::PopStyleVar();
+            }
+
+            ImGui::EndChild();
+            ImGui::PopStyleVar();
+    }
+
+    ImGui::PopID();
+}
+
 static void draw_content(const HudLayout& layout, ImVec2 origin) {
     auto& draw = *ImGui::GetWindowDrawList();
-    for (const auto& row : layout.rows)
+
+    for (const auto& row : layout.rows) {
+        if (row.graph && row.graph->graph)
+            draw_graph(*row.graph->graph, row.graph->bounds, origin);
+
         for (const auto& cell : row.cells) {
             if (const auto* progress = std::get_if<ProgressCell>(cell.cell)) {
                 auto bar = cell.progress;
@@ -87,6 +457,7 @@ static void draw_content(const HudLayout& layout, ImVec2 origin) {
                              IM_COL32(0, 220, 255, 255));
             }
         }
+    }
 }
 
 static void draw_separators(const HudLayout& layout, ImVec2 origin) {

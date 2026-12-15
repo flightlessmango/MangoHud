@@ -65,16 +65,29 @@ static bool validate_table(const YAML::Node& table) {
     }
 
     for (const auto& row : rows) {
+        if (row.IsMap()) {
+            if (!row["graph"]) {
+                SPDLOG_ERROR("graph row must contain a graph metric");
+                return false;
+            }
+
+            continue;
+        }
+
         if (!row.IsSequence()) {
-            SPDLOG_ERROR("row is not a list");
+            SPDLOG_ERROR("row must be a list or graph object");
             return false;
         }
+
         for (const auto& cell : row) {
-            if (cell.IsNull()) continue;
+            if (cell.IsNull())
+                continue;
+
             if (!cell.IsMap()) {
                 SPDLOG_ERROR("cell must be null or a map/object");
                 return false;
             }
+
             if (cell["table"] && !validate_table(cell["table"]))
                 return false;
         }
@@ -158,6 +171,25 @@ static MetricRef parse_value(const YAML::Node& v) {
     }
 
     throw std::runtime_error("value must be scalar or sequence");
+}
+
+static GraphSeries parse_graph_series(const YAML::Node& node) {
+    if (!node.IsMap() || !node["metric"])
+        throw std::runtime_error("graph series must contain a metric");
+
+    GraphSeries series;
+    series.ref = parse_value(node["metric"]);
+
+    if (node["label"])
+        series.label = node["label"].as<std::string>();
+
+    if (node["color"])
+        series.color = node["color"].as<std::string>();
+
+    if (node["fill"])
+        series.fill = node["fill"].as<bool>();
+
+    return series;
 }
 
 static ProgressBound parse_progress_bound(const YAML::Node& v, float fallback) {
@@ -272,6 +304,36 @@ static bool parse_table_node(hudTable& table, YAML::Node table_node, int font_si
     std::size_t cols = 0;
     for (auto row : rows) {
         std::vector<MaybeCell> parsed_row;
+        if (row.IsMap()) {
+            GraphCell graph;
+            const auto graph_node = row["graph"];
+
+            if (graph_node.IsSequence() &&
+                graph_node.size() > 0 &&
+                graph_node[0].IsMap()) {
+
+                for (const auto& series_node : graph_node)
+                    graph.series.push_back(parse_graph_series(series_node));
+
+                } else {
+                    graph.ref = parse_value(graph_node);
+                }
+
+            if (row["min"])
+                graph.min = row["min"].as<float>();
+
+            if (row["max"])
+                graph.max = row["max"].as<float>();
+
+            if (row["height"])
+                graph.height = std::max(1, row["height"].as<int>());
+
+            table.rows.push_back(HudTableRow{
+                .cells = {},
+                .graph = std::move(graph),
+            });
+            continue;
+        }
 
         for (auto cell : row) {
             if (cell.IsNull()) {
@@ -342,6 +404,13 @@ static bool parse_table_node(hudTable& table, YAML::Node table_node, int font_si
             if (cell["graph"]) {
                 GraphCell gc;
                 gc.ref = parse_value(cell["graph"]);
+
+                if (cell["min"])
+                    gc.min = cell["min"].as<int>();
+
+                if (cell["max"])
+                    gc.max = cell["max"].as<int>();
+
                 gc.style = parse_cell_style(cell);
                 parsed_row.push_back(Cell{gc});
                 append_colspan_placeholders(parsed_row, gc.style);
@@ -388,7 +457,10 @@ static bool parse_table_node(hudTable& table, YAML::Node table_node, int font_si
         }
 
         cols = std::max(cols, parsed_row.size());
-        table.rows.push_back(parsed_row);
+        table.rows.push_back(HudTableRow{
+            .cells = std::move(parsed_row),
+                             .graph = std::nullopt,
+        });
     }
 
     table.cols = cols;

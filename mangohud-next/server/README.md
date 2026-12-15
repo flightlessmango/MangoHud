@@ -113,9 +113,11 @@ Each entry in `hud.windows` defines one hud window.
 | Text | `text` | `color`, `font_size`, `font_scale`, `truncate` | Static text. |
 | Value | `value` | `unit`, `color`, `precision`, `font_size`, `font_scale`, `truncate` | Metric value. If `unit` is omitted, the metric's default unit is used. Float values use one decimal by default. |
 | Format | `format`, `values` | `color`, `font_size`, `font_scale`, `truncate`, `align`, `colspan` | Multiple metrics composed into a single cell using a printf-style template. |
-| Graph | `graph` | none currently used | Graph data. Supports `FRAMETIMES`, `REFRESH_FRAMETIMES`, `APP_FRAMETIMES`, and `HUD_FRAMETIMES`. |
+| Graph | `graph` | `height`, `min`, `max` | Inline graph cell. Supports vector-based frame-time metrics. See [Graph Rows](#graph-rows) for dedicated graph rows and historical metric graphs. |
 | Exec | `exec` | `unit`, `color`, `font_size`, `font_scale`, `truncate` | Output of a shell command. |
 | Icon | `icon` | `color`, `font_size`, `font_scale`, `truncate` | Displays icon, see [ICONS.md](ICONS.md) for a list of icons |
+
+
 
 Color values are `RRGGBB` or `RRGGBBAA` hex strings, with an optional leading `#`. When `color` is omitted, the default is white.
 
@@ -207,9 +209,12 @@ driver. It is left empty when no module has a readable sensor.
 milliseconds over the same roughly 500 ms sample window as `FPS` and `FRAMETIME`.
 All numeric frame statistics refresh together every 500 ms of sample time. They
 return `0` until two samples establish an interval. The `APP_`, `HUD_`, and
-`REFRESH_` variants use their respective sample windows. Graphs retain a separate
-200-interval history, including initial zero padding. `FRAME_COUNT` reports the
-cumulative number of rendered frames received by the server.
+`REFRESH_` variants use their respective sample windows.
+
+Frame-time vector metrics retain their own history for inline graph cells.
+Dedicated graph rows use the separate scalar metric history described in
+[Graph Rows](#graph-rows). `FRAME_COUNT` reports the cumulative number of
+rendered frames received by the server.
 
 `HDR` reports the application's color space as `HDR`, `SDR`, or `UNKNOWN`.
 
@@ -241,6 +246,60 @@ Some single-name references are backed by small shell commands:
 | `WINESYNC` | Wine sync method, such as `NTsync`, `Fsync`, `Esync`, `Wserver`, or `NONE`. |
 | `WINE_VERSION` | Wine or Proton version for Wine/Proton clients. |
 
+## Graph Rows
+
+Dedicated graph rows display the history of one or more numeric metrics over time. Unlike inline graph cells, they occupy a full table row and support multiple series, configurable colors, and area fills. All scalar numeric metrics are tracked in a rolling history of up to 120 samples, collected at approximately 500 ms intervals. Graphs use this history to display metric values over time. Multiple series in the same graph share a common time axis.
+
+A graph row is defined using a `graph` map:
+
+```yaml
+hud_table:
+  rows:
+    - graph: [GPU, 0, LOAD]
+      height: 100
+```
+
+### Graph options
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `graph` | metric reference or list of series | required | Metric to graph, or a list of series configurations. |
+| `height` | integer | `50` | Graph height in pixels. |
+| `min` | number | automatic | Explicit minimum Y-axis value. |
+| `max` | number | automatic | Explicit maximum Y-axis value. |
+
+When `min` or `max` is omitted, the graph reverts to auto-ranging.
+
+### Multiple series
+
+A graph can display multiple metrics on the same plot. Each series is configured using a map containing a required `metric` field:
+
+```yaml
+hud_table:
+  rows:
+    - graph:
+        - metric: [GPU, 0, LOAD]
+          color: "398bdb"
+          fill: true
+
+        - metric: [CPU, LOAD]
+          color: "e5a044"
+
+      height: 120
+      min: 0
+      max: 100
+```
+
+Each series supports these options:
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `metric` | metric reference | required | Metric to plot. Uses the same reference syntax as `value` cells. |
+| `color` | string | automatic | Series color in hexadecimal `RRGGBB` or `RRGGBBAA` format. |
+| `fill` | boolean | `false` | Draw a translucent filled area between the series and the zero baseline. |
+
+When `color` is omitted, the graph automatically assigns a color from the plot's colormap. Configured colors are used for both the line and its fill.
+
 ## Example
 
 ```yaml
@@ -265,6 +324,16 @@ hud_table:
         {value: [CPU, LOAD], unit: "%"},
         {value: [CPU, TEMP]}
       ]
+
+    - graph:
+      - metric: [GPU, 0, VRAM_USED]
+        color: "dc134c"
+        fill: true
+      - metric: [RAM, USED]
+        color: "f28500"
+        fill: true
+      height: 120
+      min: 0
 
     - [ {text: VULKAN, color: "eb5b5bFF"},
         {value: FPS},
