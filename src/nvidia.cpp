@@ -136,7 +136,11 @@ void NVIDIA::get_instant_metrics_nvml(struct gpu_metrics *metrics, struct overla
                 unsigned int power = 0, limit = 0;
                 if (nvml->nvmlDeviceGetPowerUsage(device, &power) != NVML_SUCCESS)
                     power = 0;
-                if (nvml->nvmlDeviceGetPowerManagementLimit(device, &limit) != NVML_SUCCESS)
+                // Not every GPU supports the management limit; fall back to
+                // the limit that is actually being enforced.
+                if (nvml->nvmlDeviceGetPowerManagementLimit(device, &limit) != NVML_SUCCESS &&
+                    (!nvml->nvmlDeviceGetEnforcedPowerLimit ||
+                     nvml->nvmlDeviceGetEnforcedPowerLimit(device, &limit) != NVML_SUCCESS))
                     limit = 0;
                 cached_slow_metrics.powerUsage = power / 1000;
                 cached_slow_metrics.powerLimit = limit / 1000;
