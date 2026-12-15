@@ -4,6 +4,7 @@
 #include "gpu/msm/kgsl.hpp"
 #include "gpu/panfrost.hpp"
 #include "gpu/panthor.hpp"
+#include "gpu/lisuan.hpp"
 
 #include "wrapper.hpp"
 
@@ -24,6 +25,8 @@ struct LegacyGPUWrapper::Impl {
             gpu = std::make_unique<Panfrost>(drm_node, pci_dev, vendor_id, device_id);
         } else if (driver == "panthor") {
             gpu = std::make_unique<Panthor>(drm_node, pci_dev, vendor_id, device_id);
+        } else if (driver == "lisuan") {
+            gpu = std::make_unique<Lisuan>(drm_node, pci_dev, vendor_id, device_id);
         }
 
         if (gpu) {
