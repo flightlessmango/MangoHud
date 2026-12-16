@@ -1455,4 +1455,43 @@ void presets(int preset, struct overlay_params *params, bool inherit) {
       }
       break;
    }
+
+   for (const auto& gpu : gpus->available_gpus) {
+      if (!gpu || gpu->vendor_id != 0x8086)
+         continue;
+
+      // Intel integrated GPUs have no hwmon; discrete ones do (i915 and xe)
+      std::string hwmon_dir = "/sys/class/drm/" + gpu->drm_node + "/device/hwmon";
+      if (dir_exists(hwmon_dir))
+         continue;
+
+      add_to_options(params, "gpu_temp", "0");
+      add_to_options(params, "gpu_junction_temp", "0");
+      add_to_options(params, "gpu_mem_temp", "0");
+      add_to_options(params, "gpu_voltage", "0");
+      add_to_options(params, "gpu_power_limit", "0");
+      add_to_options(params, "gpu_mem_clock", "0");
+
+      static bool rapl_checked = false;
+      static bool rapl_readable = false;
+      if (!rapl_checked) {
+         rapl_checked = true;
+         std::string powercap = "/sys/class/powercap";
+         for (const auto& dir : ls(powercap.c_str())) {
+            std::string name_path = powercap + "/" + dir + "/name";
+            if (file_exists(name_path) && read_line(name_path) == "uncore") {
+               if (access((powercap + "/" + dir + "/energy_uj").c_str(), R_OK) == 0) {
+                  rapl_readable = true;
+                  break;
+               }
+            }
+         }
+      }
+
+      if (!rapl_readable) {
+         add_to_options(params, "gpu_power", "0");
+         add_to_options(params, "gpu_efficiency", "0");
+      }
+      break;
+   }
 }
