@@ -1320,6 +1320,36 @@ static void set_option(struct overlay_params *params, const std::string& option,
    add_to_options(params, option, value);
 }
 
+static bool cpu_power_only_unreadable_rapl(const GPUS* gpus) {
+   // sources tried before RAPL
+   for (const auto& dir : ls("/sys/class/hwmon/")) {
+      std::string name = read_line("/sys/class/hwmon/" + dir + "/name");
+      if (name == "k10temp" || name == "zenpower" || name == "zenergy" || name == "apm_xgene")
+         return false;
+   }
+
+   // is_apu() is only known after the first poll, so any AMD GPU counts
+   if (gpus)
+      for (const auto& gpu : gpus->available_gpus)
+         if (gpu && gpu->vendor_id == 0x1002)
+            return false;
+
+   if (file_exists("/run/power-monitor/power/cores_total"))
+      return false;
+
+   bool found = false;
+   const std::string powercap = "/sys/class/powercap/";
+   for (const auto& dir : ls(powercap.c_str())) {
+      if (read_line(powercap + dir + "/name") != "package-0")
+         continue;
+      if (access((powercap + dir + "/energy_uj").c_str(), R_OK) == 0)
+         return false;
+      found = true;
+   }
+
+   return found;
+}
+
 void presets(int preset, struct overlay_params *params, bool inherit) {
    if (!inherit && parse_preset_config(preset, params))
          return;
@@ -1493,5 +1523,13 @@ void presets(int preset, struct overlay_params *params, bool inherit) {
          add_to_options(params, "gpu_efficiency", "0");
       }
       break;
+   }
+
+   // CPUStats::InitCpuPowerData() falls back to the RAPL package-0 counter,
+   // which is root-only since CVE-2020-8694. Hide CPU power when that is the
+   // only possible source and it cannot be read, instead of showing 0 W.
+   if (cpu_power_only_unreadable_rapl(gpus.get())) {
+      add_to_options(params, "cpu_power", "0");
+      add_to_options(params, "cpu_efficiency", "0");
    }
 }
