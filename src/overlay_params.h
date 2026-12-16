@@ -90,6 +90,22 @@ struct Tracepoint;
    OVERLAY_PARAM_BOOL(fps_color_change)              \
    OVERLAY_PARAM_BOOL(custom_text_center)            \
    OVERLAY_PARAM_BOOL(custom_text)                   \
+   OVERLAY_PARAM_BOOL(sensor_diagnostics)            \
+   OVERLAY_PARAM_BOOL(show_sensors)                  \
+   OVERLAY_PARAM_BOOL(sensor_table)                  \
+   OVERLAY_PARAM_BOOL(sensor_show_current)           \
+   OVERLAY_PARAM_BOOL(sensor_show_min)               \
+   OVERLAY_PARAM_BOOL(sensor_show_max)               \
+   OVERLAY_PARAM_BOOL(sensor_show_avg)               \
+   OVERLAY_PARAM_BOOL(sensor_show_limits)            \
+   OVERLAY_PARAM_BOOL(sensor_show_alarms)            \
+   OVERLAY_PARAM_BOOL(sensor_show_unavailable)       \
+   OVERLAY_PARAM_BOOL(sensor_show_unverified)        \
+   OVERLAY_PARAM_CUSTOM(sensor_max_rows)             \
+   OVERLAY_PARAM_CUSTOM(sensor_layout)               \
+   OVERLAY_PARAM_CUSTOM(sensor_columns)              \
+   OVERLAY_PARAM_CUSTOM(sensor_avg_window_ms)        \
+   OVERLAY_PARAM_CUSTOM(reset_sensor_metrics)        \
    OVERLAY_PARAM_BOOL(exec)                          \
    OVERLAY_PARAM_BOOL(vkbasalt)                      \
    OVERLAY_PARAM_BOOL(gamemode)                      \
@@ -122,6 +138,7 @@ struct Tracepoint;
    OVERLAY_PARAM_BOOL(hide_engine_names)             \
    OVERLAY_PARAM_BOOL(hide_fps_superscript)          \
    OVERLAY_PARAM_BOOL(text_outline)                  \
+   OVERLAY_PARAM_BOOL(text_shadow)                   \
    OVERLAY_PARAM_BOOL(temp_fahrenheit)               \
    OVERLAY_PARAM_BOOL(dynamic_frame_timing)          \
    OVERLAY_PARAM_BOOL(duration)                      \
@@ -138,6 +155,11 @@ struct Tracepoint;
    OVERLAY_PARAM_BOOL(flip_efficiency)               \
    OVERLAY_PARAM_BOOL(gpu_power_limit)               \
    OVERLAY_PARAM_BOOL(dx_api)                        \
+   OVERLAY_PARAM_BOOL(hud_dpi_scale)                 \
+   OVERLAY_PARAM_BOOL(frametime_axis)                \
+   OVERLAY_PARAM_BOOL(bottom_info_visible)           \
+   OVERLAY_PARAM_BOOL(reset_notification)            \
+   OVERLAY_PARAM_BOOL(stats_paused)                  \
    OVERLAY_PARAM_CUSTOM(fps_sampling_period)         \
    OVERLAY_PARAM_CUSTOM(output_folder)               \
    OVERLAY_PARAM_CUSTOM(output_file)                 \
@@ -148,6 +170,20 @@ struct Tracepoint;
    OVERLAY_PARAM_CUSTOM(font_size)                   \
    OVERLAY_PARAM_CUSTOM(font_size_text)              \
    OVERLAY_PARAM_CUSTOM(font_size_secondary)         \
+   OVERLAY_PARAM_CUSTOM(sensor_font_size)            \
+   OVERLAY_PARAM_CUSTOM(sensor_group_font_size)      \
+   OVERLAY_PARAM_CUSTOM(sensor_header_font_size)     \
+   OVERLAY_PARAM_CUSTOM(graph_font_size)             \
+   OVERLAY_PARAM_CUSTOM(sensor_header_mode)          \
+   OVERLAY_PARAM_CUSTOM(sensor_unit_mode)            \
+   OVERLAY_PARAM_CUSTOM(fps_display_mode)            \
+   OVERLAY_PARAM_CUSTOM(frametime_width)             \
+   OVERLAY_PARAM_CUSTOM(frametime_height)            \
+   OVERLAY_PARAM_CUSTOM(frametime_line_width)        \
+   OVERLAY_PARAM_CUSTOM(frametime_bg_alpha)          \
+   OVERLAY_PARAM_CUSTOM(frametime_scale_min)         \
+   OVERLAY_PARAM_CUSTOM(frametime_scale_max)         \
+   OVERLAY_PARAM_CUSTOM(frametime_samples)           \
    OVERLAY_PARAM_CUSTOM(font_scale)                  \
    OVERLAY_PARAM_CUSTOM(font_scale_media_player)     \
    OVERLAY_PARAM_CUSTOM(position)                    \
@@ -169,6 +205,8 @@ struct Tracepoint;
    OVERLAY_PARAM_CUSTOM(toggle_fps_limit)            \
    OVERLAY_PARAM_CUSTOM(toggle_logging)              \
    OVERLAY_PARAM_CUSTOM(reset_fps_metrics)           \
+   OVERLAY_PARAM_CUSTOM(reset_stats)                 \
+   OVERLAY_PARAM_CUSTOM(toggle_stats_pause)          \
    OVERLAY_PARAM_CUSTOM(reload_cfg)                  \
    OVERLAY_PARAM_CUSTOM(upload_log)                  \
    OVERLAY_PARAM_CUSTOM(upload_logs)                 \
@@ -191,6 +229,17 @@ struct Tracepoint;
    OVERLAY_PARAM_CUSTOM(horizontal_separator_color)  \
    OVERLAY_PARAM_CUSTOM(battery_color)               \
    OVERLAY_PARAM_CUSTOM(network_color)               \
+   OVERLAY_PARAM_CUSTOM(sensor_group_color)          \
+   OVERLAY_PARAM_CUSTOM(sensor_label_color)          \
+   OVERLAY_PARAM_CUSTOM(sensor_header_color)         \
+   OVERLAY_PARAM_CUSTOM(sensor_cur_color)            \
+   OVERLAY_PARAM_CUSTOM(sensor_min_color)            \
+   OVERLAY_PARAM_CUSTOM(sensor_max_color)            \
+   OVERLAY_PARAM_CUSTOM(sensor_avg_color)            \
+   OVERLAY_PARAM_CUSTOM(fps_value_color)             \
+   OVERLAY_PARAM_CUSTOM(frametime_value_color)       \
+   OVERLAY_PARAM_CUSTOM(status_color)                \
+   OVERLAY_PARAM_CUSTOM(text_shadow_color)           \
    OVERLAY_PARAM_CUSTOM(alpha)                       \
    OVERLAY_PARAM_CUSTOM(log_duration)                \
    OVERLAY_PARAM_CUSTOM(pci_dev)                     \
@@ -221,6 +270,10 @@ struct Tracepoint;
    OVERLAY_PARAM_CUSTOM(af)                          \
    OVERLAY_PARAM_CUSTOM(text_outline_color)          \
    OVERLAY_PARAM_CUSTOM(text_outline_thickness)      \
+   OVERLAY_PARAM_CUSTOM(sensor_background_alpha)     \
+   OVERLAY_PARAM_CUSTOM(sensor_row_spacing)          \
+   OVERLAY_PARAM_CUSTOM(sensor_col_spacing)          \
+   OVERLAY_PARAM_CUSTOM(sensor_group_spacing)        \
    OVERLAY_PARAM_CUSTOM(fps_text)                    \
    OVERLAY_PARAM_CUSTOM(device_battery)              \
    OVERLAY_PARAM_CUSTOM(fps_metrics)                 \
@@ -291,6 +344,8 @@ struct overlay_params {
    bool full;
    bool io_read, io_write, io_stats;
    unsigned width;
+   unsigned classic_width;
+   bool auto_width;
    unsigned height;
    int offset_x, offset_y;
    float round_corners;
@@ -306,6 +361,12 @@ struct overlay_params {
             engine_color, io_color, frametime_color, background_color,
             text_color, wine_color, battery_color, network_color,
             horizontal_separator_color;
+   unsigned sensor_group_color, sensor_label_color, sensor_header_color,
+            sensor_cur_color, sensor_min_color, sensor_max_color, sensor_avg_color,
+            fps_value_color, frametime_value_color, status_color, text_shadow_color;
+   bool has_sensor_group_color, has_sensor_label_color, has_sensor_header_color,
+        has_sensor_cur_color, has_sensor_min_color, has_sensor_max_color,
+        has_sensor_avg_color, has_fps_value_color, has_frametime_value_color;
    std::vector<unsigned> gpu_load_color;
    std::vector<unsigned> cpu_load_color;
    std::vector<unsigned> gpu_load_value;
@@ -317,8 +378,26 @@ struct overlay_params {
    bool no_small_font;
    float font_size, font_scale;
    float font_size_text, font_size_secondary;
+   float sensor_font_size;
+   float sensor_group_font_size;
+   float sensor_header_font_size;
+   float graph_font_size;
    float font_scale_media_player;
    float background_alpha, alpha;
+   float sensor_background_alpha;
+   float sensor_row_spacing;
+   float sensor_col_spacing;
+   float sensor_group_spacing;
+   std::string sensor_header_mode;
+   std::string sensor_unit_mode;
+   std::string fps_display_mode;
+   unsigned frametime_width;
+   unsigned frametime_height;
+   float frametime_line_width;
+   float frametime_bg_alpha;
+   float frametime_scale_min;
+   float frametime_scale_max;
+   unsigned frametime_samples;
    float cellpadding_y;
    std::vector<KeySym> toggle_hud;
    std::vector<KeySym> toggle_preset;
@@ -329,6 +408,9 @@ struct overlay_params {
    std::vector<KeySym> upload_logs;
    std::vector<KeySym> toggle_hud_position;
    std::vector<KeySym> reset_fps_metrics;
+   std::vector<KeySym> reset_sensor_metrics;
+   std::vector<KeySym> reset_stats;
+   std::vector<KeySym> toggle_stats_pause;
    std::string time_format, output_folder, output_file;
    std::string pci_dev;
    std::string media_player_name;
@@ -343,6 +425,11 @@ struct overlay_params {
    uint32_t font_glyph_ranges;
    std::string custom_text_center;
    std::string custom_text;
+   std::vector<std::string> hardware_sensors;
+   unsigned sensor_max_rows;
+   std::string sensor_layout;
+   unsigned sensor_columns;
+   unsigned sensor_avg_window_ms;
    std::string config_file_path;
    std::unordered_map<std::string,std::string> options;
    int permit_upload;

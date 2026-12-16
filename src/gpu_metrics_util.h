@@ -27,12 +27,12 @@ struct gpu_metrics {
     bool fan_rpm;
 
     gpu_metrics()
-        : load(0), temp(0), junction_temp(0), memory_temp(0),
+        : load(0), temp(0), junction_temp(-1), memory_temp(-1),
           sys_vram_used(0.0f), proc_vram_used(0.0f), memoryTotal(0.0f), MemClock(0), CoreClock(0),
           powerUsage(0.0f), powerLimit(0.0f), apu_cpu_power(0.0f), apu_cpu_temp(0),
           is_power_throttled(false), is_current_throttled(false),
           is_temp_throttled(false), is_other_throttled(false),
-          gtt_used(0.0f), fan_speed(0), voltage(0), fan_rpm(false) {}
+          gtt_used(0.0f), fan_speed(-1), voltage(0), fan_rpm(false) {}
 };
 
 static inline bool drm_node_is_steam_frame(const std::string& drm_node)
@@ -86,11 +86,11 @@ class Throttling {
             power.erase(power.begin());
             thermal.erase(thermal.begin());
         }
-        
+
 		bool power_throttling(){
             return std::find(power.begin(), power.end(), 0.1f) != power.end();
 		}
-        
+
 		bool thermal_throttling(){
             return std::find(thermal.begin(), thermal.end(), 0.1f) != thermal.end();
 		}

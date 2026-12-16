@@ -60,6 +60,29 @@ vklayer_files = files(
   'amdgpu.cpp'
 )
 
+if host_machine.system() == 'linux'
+  vklayer_files += files('sensor_catalog.cpp')
+  sensor_dl = meson.get_compiler('cpp').find_library('dl', required: false)
+  sensor_include = include_directories('.', '../include')
+  if host_machine.cpu_family() != 'x86'
+    executable('mangohud-sensor-list', 'sensor_list.cpp', 'sensor_catalog.cpp',
+      include_directories: sensor_include,
+      dependencies: sensor_dl,
+      install: true)
+  endif
+  if get_option('tests').enabled()
+    sensor_test = executable('test-sensor-catalog', '../tests/test_sensor_catalog.cpp', 'sensor_catalog.cpp',
+      include_directories: sensor_include,
+      dependencies: sensor_dl)
+    test('sensor catalog', sensor_test)
+    fps_test = executable('test-fps-window', '../tests/test_fps_window.cpp',
+      include_directories: sensor_include,
+      dependencies: dependency('threads'),
+      cpp_args: ['-UNDEBUG'])
+    test('FPS window', fps_test)
+  endif
+endif
+
 opengl_files  = []
 if ['windows', 'mingw'].contains(host_machine.system())
   vklayer_files += files(
@@ -225,6 +248,31 @@ mangohud_static_lib = static_library(
   install_dir : libdir_mangohud,
   install : false
 )
+
+if host_machine.system() == 'linux' and get_option('tests').enabled()
+  overlay_params_test = executable(
+    'test-overlay-params',
+    '../tests/test_overlay_params.cpp',
+    include_directories: [sensor_include, inc_common, next_client_inc],
+    cpp_args: ['-UNDEBUG', pre_args, vulkan_wsi_args],
+    dependencies: [
+      mangohud_version_dep,
+      vulkan_wsi_deps,
+      dearimgui_dep,
+      spdlog_dep,
+      dbus_dep,
+      dep_dl,
+      dep_rt,
+      dep_pthread,
+      vulkan_headers_dep,
+      dep_vulkan_utility_libraries,
+      windows_deps,
+      implot_dep,
+    ],
+    link_with: mangohud_static_lib,
+  )
+  test('overlay params', overlay_params_test)
+endif
 
 mangohud_shared_lib = shared_library(
   'MangoHud',

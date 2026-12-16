@@ -50,12 +50,17 @@ struct swapchain_stats {
    ImFont* font_small = nullptr;
    ImFont* font_text = nullptr;
    ImFont* font_secondary = nullptr;
+   ImFont* font_sensor = nullptr;
+   ImFont* font_sensor_group = nullptr;
+   ImFont* font_sensor_header = nullptr;
+   ImFont* font_graph = nullptr;
    size_t font_params_hash = 0;
    std::string time;
    double fps;
    uint64_t last_present_time;
    unsigned n_frames_since_update;
    uint64_t last_fps_update;
+   uint64_t reset_seq = 0;
    ImVec2 main_window_pos;
 
    struct {
@@ -148,6 +153,7 @@ extern double min_frametime, max_frametime;
 extern bool steam_focused;
 extern int current_preset;
 extern std::vector<float> frametime_data;
+extern size_t frametime_valid_count;
 
 void init_spdlog();
 void overlay_new_frame(const struct overlay_params& params);
@@ -161,7 +167,7 @@ void init_cpu_stats(overlay_params& params);
 void check_keybinds(overlay_params& params, const char* keymap = nullptr);
 void init_system_info(void);
 void check_for_vkbasalt_and_gamemode();
-void create_fonts(ImFontAtlas* font_atlas, const overlay_params& params, ImFont*& small_font, ImFont*& text_font, ImFont*& secondary_font);
+void create_fonts(ImFontAtlas* font_atlas, const overlay_params& params, ImFont*& small_font, ImFont*& text_font, ImFont*& secondary_font, ImFont*& sensor_font, ImFont** sensor_group_font = nullptr, ImFont** sensor_header_font = nullptr, ImFont** graph_font = nullptr);
 void right_aligned_text(ImVec4& col, float off_x, const char *fmt, ...);
 void center_text(const std::string& text);
 ImVec4 change_on_load_temp(LOAD_DATA& data, unsigned current);
@@ -175,6 +181,8 @@ extern int global_control_client;
 void render_mpris_metadata(const overlay_params& params, mutexed_metadata& meta, uint64_t frame_timing);
 #endif
 void next_hud_position();
+void perform_full_stats_reset();
+void set_stats_paused(bool paused);
 void horizontal_separator(struct overlay_params& params);
 void RenderOutlinedText(const char* text, ImU32 textColor);
 #endif //MANGOHUD_OVERLAY_H

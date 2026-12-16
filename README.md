@@ -488,6 +488,43 @@ Parameters that are enabled by default have to be explicitly disabled. These (cu
 | `fex_stats`                        | Show FEX-Emu statistics. Default = `status+apptype+hotthreads+jitload+sigbus+smc+softfloat` |
 | `ftrace`                           | Display information about trace events reported through ftrace                        |
 | `flip_efficiency`                  | Flips CPU and GPU efficiency to joules per frame                                      |
+| `bottom_info_visible`              | Toggle lower diagnostic/metadata lines (`time`, `version`, `vulkan_driver`, `wine`, etc.) without clearing individual options. Default is `1` |
+| `hud_dpi_scale`                    | Scale HUD layout and font sizes automatically relative to display height (1080p baseline). Default is `0` |
+| `fps_display_mode=`                | Choose where FPS/frametime stats are rendered: `classic`, `table`, or `both`. Default is `classic` |
+| `fps_value_color=`                 | Override color of FPS numbers in table/stats view (hex `RRGGBB`, unset inherits `text_color`) |
+| `frametime_value_color=`           | Override color of frametime numbers in table/stats view (hex `RRGGBB`, unset inherits `text_color`) |
+| `frametime_width=`<br>`frametime_height=` | Custom dimensions (px) for the frametime graph (`0` = automatic)             |
+| `frametime_line_width=`            | Line thickness for the frametime plot. Default is `1.5`                               |
+| `frametime_bg_alpha=`              | Background opacity for the frametime plot (`-1` inherits HUD background alpha)        |
+| `frametime_axis`                   | Show Y-axis ticks on the frametime plot. Default is `0`                               |
+| `frametime_scale_min=`<br>`frametime_scale_max=` | Fixed Y-axis bounds (ms) for frametime plot (`-1` = automatic)        |
+| `frametime_samples=`               | Number of frame samples shown in the frametime plot. Default is `200`                 |
+| `graph_font_size=`                 | Font size for frametime/sensor graph labels (`0` = automatic)                         |
+| `text_shadow`                      | Draw drop shadow behind HUD text. Default is `0`                                      |
+| `text_shadow_color=`               | Set the color of `text_shadow`. Default is `000000`                                   |
+| `status_color=`                    | Color for status badges and reset toast notification. Default is `7CE88C`             |
+| `stats_paused`                     | Start with FPS, frametime, and sensor min/max/avg statistics frozen. Default is `0`   |
+| `reset_notification`               | Show a brief `"Statistics reset"` confirmation indicator on reset. Default is `0`     |
+| `reset_stats=`                     | Keybind to reset FPS, frametime, session duration, and sensor min/max/avg stats. Default is `Control_L+Shift_L+F12` |
+| `toggle_stats_pause=`              | Keybind to pause/resume FPS, frametime, and sensor statistics collection (unset by default) |
+| `show_sensors`                     | Master toggle for native Linux `sensor=` entries (Linux only). Default is `1`         |
+| `sensor=<id>[\|<label>]`           | Add a native Linux hardware sensor (`hwmon`, RAPL, DRM, thermal, storage, network, RAM/swap) discovered via `mangohud-sensor-list` (requires `legacy_layout=0`) |
+| `sensor_layout=`                   | Sensor rendering mode: `list` (classic rows) or `table` (aligned Current/Min/Max/Avg columns). Default is `list` |
+| `sensor_table`                     | Shorthand boolean to enable `sensor_layout=table`. Default is `0`                     |
+| `sensor_columns=`                  | Number of side-by-side sensor table panels (`1`–`4`). Default is `1`                  |
+| `sensor_max_rows=`                 | Maximum sensor rows rendered in list mode (`0` = unlimited). Default is `16`          |
+| `sensor_avg_window_ms=`            | Rolling average window in milliseconds (`0` = cumulative session average). Default is `0` |
+| `sensor_show_current`<br>`sensor_show_min`<br>`sensor_show_max`<br>`sensor_show_avg` | Select which statistics columns appear in the sensor table (defaults: current `1`, min/max/avg `0`) |
+| `sensor_show_limits`<br>`sensor_show_alarms`<br>`sensor_show_unavailable`<br>`sensor_show_unverified` | Optionally include hardware limits, alarm indicators, unavailable sensors, or unverified unlabelled channels. Defaults are `0` |
+| `sensor_diagnostics`               | Poll diagnostic/extra sensor metadata. Default is `0`                                 |
+| `sensor_header_mode=`              | Sensor table header style: `group`, `global`, `both`, or `none`. Default is `group`   |
+| `sensor_unit_mode=`                | Sensor unit placement: `label`, `value`, `column`, or `none`. Default is `label`      |
+| `sensor_font_size=`<br>`sensor_group_font_size=`<br>`sensor_header_font_size=` | Font sizes for sensor rows, group titles, and table headers (`0` = automatic) |
+| `sensor_row_spacing=`<br>`sensor_col_spacing=`<br>`sensor_group_spacing=` | Spacing (px) in sensor table (`2.0`, `12.0`, `6.0` defaults)      |
+| `sensor_background_alpha=`         | Independent background opacity for the sensor table block (`-1` inherits `background_alpha`) |
+| `sensor_group_color=`<br>`sensor_label_color=`<br>`sensor_header_color=` | Override colors for sensor group headings, labels, and column headers (unset inherits) |
+| `sensor_cur_color=`<br>`sensor_min_color=`<br>`sensor_max_color=`<br>`sensor_avg_color=` | Override colors for sensor Current/Min/Max/Avg value columns (unset inherits) |
+| `reset_sensor_metrics=`            | Keybind to reset native sensor min/max/avg extrema. Default is `Shift_R+F8`           |
 
 Example: `MANGOHUD_CONFIG=cpu_temp,gpu_temp,position=top-right,height=500,font_size=32`
 Because comma is also used as option delimiter and needs to be escaped for values with a backslash, you can use `+` like `MANGOHUD_CONFIG=fps_limit=60+30+0` instead.
@@ -521,7 +558,9 @@ Not all vulkan vsync options may be supported on your device, you can check what
 - `Shift_L+F2` : Toggle Logging
 - `Shift_L+F4` : Reload Config
 - `Shift_R+F12` : Toggle Hud
+- `Shift_R+F8` : Reset native sensor min/max/avg metrics
 - `Shift_R+F9` : Reset FPS metrics
+- `Control_L+Shift_L+F12` : Reset all statistics (FPS, frametime, session duration, sensor min/max/avg)
 
 ## Workarounds
 
@@ -727,7 +766,7 @@ Example output:
 #### Intel notes
 - GPU temperature for `i915` requires **linux 6.13+**
 - Fan speed for `i915` requires **linux 6.12+**
-- GPU temperature and vram temperature for `xe` requires **linux 6.15+** 
+- GPU temperature and vram temperature for `xe` requires **linux 6.15+**
 - Fan speed for `xe` requires **linux 6.16+**
 - GPU usage and memory usage shows usage of current process, not total system usage (it's an issue on intel's side)
   - https://gitlab.freedesktop.org/drm/i915/kernel/-/issues/14153

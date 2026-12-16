@@ -801,7 +801,7 @@ static void check_fonts(struct swapchain_data* data)
    {
       SPDLOG_DEBUG("Recreating font image");
       VkDescriptorSet desc_set = (VkDescriptorSet)data->font_atlas->TexRef.GetTexID();
-      create_fonts(data->font_atlas, instance_data->params, data->sw_stats.font_small, data->sw_stats.font_text, data->sw_stats.font_secondary);
+      create_fonts(data->font_atlas, instance_data->params, data->sw_stats.font_small, data->sw_stats.font_text, data->sw_stats.font_secondary, data->sw_stats.font_sensor, &data->sw_stats.font_sensor_group, &data->sw_stats.font_sensor_header, &data->sw_stats.font_graph);
       unsigned char* pixels;
       int width, height;
       data->font_atlas->GetTexDataAsAlpha8(&pixels, &width, &height);
@@ -1568,7 +1568,7 @@ static struct overlay_draw *before_present(struct swapchain_data *swapchain_data
 
    snapshot_swapchain_frame(swapchain_data);
 
-   if (swapchain_data->sw_stats.n_frames > 0) {
+   if (swapchain_data->sw_stats.n_frames > 0 || HUDElements.stats_paused) {
       compute_swapchain_display(swapchain_data);
       draw = render_swapchain_display(swapchain_data, present_queue,
                                       wait_semaphores, n_wait_semaphores,

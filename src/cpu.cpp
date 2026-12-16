@@ -473,10 +473,16 @@ static bool get_cpu_power_rapl(CPUPowerData* cpuPowerData, float& power) {
     Clock::time_point now = Clock::now();
     Clock::duration timeDiff = now - powerData_rapl->lastCounterValueTime;
     int64_t timeDiffMicro = std::chrono::duration_cast<std::chrono::microseconds>(timeDiff).count();
-    uint64_t energyCounterDiff = energyCounterValue - powerData_rapl->lastCounterValue;
 
-    if (powerData_rapl->lastCounterValue > 0 && energyCounterValue > powerData_rapl->lastCounterValue)
-        power = energyCounterDiff / timeDiffMicro;
+    if (powerData_rapl->lastCounterValue > 0 && timeDiffMicro > 0) {
+        if (energyCounterValue >= powerData_rapl->lastCounterValue) {
+            uint64_t energyCounterDiff = energyCounterValue - powerData_rapl->lastCounterValue;
+            power = static_cast<float>(energyCounterDiff) / static_cast<float>(timeDiffMicro);
+        } else if (powerData_rapl->maxEnergyRange > powerData_rapl->lastCounterValue) {
+            uint64_t energyCounterDiff = (powerData_rapl->maxEnergyRange - powerData_rapl->lastCounterValue) + energyCounterValue;
+            power = static_cast<float>(energyCounterDiff) / static_cast<float>(timeDiffMicro);
+        }
+    }
 
     powerData_rapl->lastCounterValue = energyCounterValue;
     powerData_rapl->lastCounterValueTime = now;
@@ -866,6 +872,14 @@ static CPUPowerData_rapl* init_cpu_power_data_rapl(const std::string path) {
         return nullptr;
     }
 
+    std::string maxRangePath = path + "/max_energy_range_uj";
+    std::string maxRangeStr = read_line(maxRangePath);
+    if (!maxRangeStr.empty()) {
+        uint64_t range = 0;
+        if (sscanf(maxRangeStr.c_str(), "%" SCNu64, &range) == 1)
+            powerData->maxEnergyRange = range;
+    }
+
     return powerData.release();
 }
 
@@ -891,7 +905,7 @@ bool CPUStats::InitCpuPowerData() {
         return true;
 
     retries++;
-    
+
     std::string name, path;
     std::string hwmon = "/sys/class/hwmon/";
 
@@ -949,7 +963,7 @@ bool CPUStats::InitCpuPowerData() {
             }
         }
     }
-    
+
     if(cpuPowerData == nullptr) {
         SPDLOG_ERROR("Failed to initialize CPU power data");
         return false;

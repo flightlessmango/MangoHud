@@ -331,24 +331,39 @@ bool has_wayland_display(struct wl_display *display)
 
 bool wayland_has_keys_pressed(const std::vector<KeySym>& keys)
 {
+    if (keys.empty())
+        return false;
+
     std::shared_lock<std::shared_mutex> lock(displays_mutex);
-    std::map<struct wl_display *, size_t> counter;
+    const uint32_t allowed_mods = keybind_allowed_modifier_mask(keys);
     for (const auto& display : displays)
     {
-        for (const KeySym& k : keys)
-            for (const auto& key : display.second.wl_pressed_keys)
-                if (std::find(key.second.begin(), key.second.end(), k) != key.second.end())
-                {
-                    counter[display.first]++;
+        size_t count = 0;
+        for (const KeySym& k : keys) {
+            for (const auto& key : display.second.wl_pressed_keys) {
+                if (std::find(key.second.begin(), key.second.end(), k) != key.second.end()) {
+                    count++;
                     break;
                 }
-    }
+            }
+        }
+        if (count != keys.size())
+            continue;
 
-    /* if any of the displays has count == keys.size
-        then it has all required keys pressed */
-    for (const auto& count : counter)
-    {
-        if (count.second == keys.size()) return true;
+        bool extra_modifier = false;
+        for (const auto& key : display.second.wl_pressed_keys) {
+            for (const KeySym& sym : key.second) {
+                const uint32_t mg = keybind_modifier_group_mask(sym);
+                if (mg != 0 && (mg & ~allowed_mods) != 0) {
+                    extra_modifier = true;
+                    break;
+                }
+            }
+            if (extra_modifier)
+                break;
+        }
+        if (!extra_modifier)
+            return true;
     }
 
     return false;

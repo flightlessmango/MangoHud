@@ -443,10 +443,12 @@ void AMDGPU::get_sysfs_metrics() {
 	if (sysfs_nodes.fan) {
 		rewind(sysfs_nodes.fan);
 		fflush(sysfs_nodes.fan);
-		if (fscanf(sysfs_nodes.fan, "%" PRId64, &value) != 1)
-			value = 0;
-		metrics.fan_speed = value;
-		metrics.fan_rpm = true;
+		if (fscanf(sysfs_nodes.fan, "%" PRId64, &value) == 1) {
+			metrics.fan_speed = value;
+			metrics.fan_rpm = true;
+		} else {
+			metrics.fan_speed = -1;
+		}
 	}
 
 	if (sysfs_nodes.vram_total) {
