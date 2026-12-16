@@ -119,7 +119,8 @@ void update_hw_info(const struct overlay_params& params, uint32_t vendorID)
    }
 
 #ifdef __linux__
-   if (real_params->enabled[OVERLAY_PARAM_ENABLED_fan])
+   if (real_params->enabled[OVERLAY_PARAM_ENABLED_fan] ||
+       real_params->enabled[OVERLAY_PARAM_ENABLED_gpu_fan])
       cpuStats.UpdatePlatformFanSpeed();
    if (real_params->enabled[OVERLAY_PARAM_ENABLED_battery])
       Battery_Stats.update();

@@ -231,20 +231,25 @@ void HudElements::gpu_stats(){
                 ImGui::PopFont();
             }
 
-            if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_gpu_fan] && !gpu->is_apu()){
-                ImguiNextColumnOrNewRow();
-                right_aligned_text(text_color, HUDElements.ralign_width, "%i", gpu->metrics.fan_speed);
-                ImGui::SameLine(0, 1.0f);
-                if (gpu->metrics.fan_rpm) {
-                    ImGui::PushFont(HUDElements.sw_stats->font_small);
-                    HUDElements.TextColored(HUDElements.colors.text, "RPM");
-                } else {
-                    HUDElements.TextColored(HUDElements.colors.text, "%%");
-                    ImGui::PushFont(HUDElements.sw_stats->font_small);
+            if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_gpu_fan]){
+                bool has_platform_gpu_fan = (cpuStats.GetPlatformGpuFanSpeed() >= 0);
+                bool use_platform = (gpu->metrics.fan_speed == 0 && has_platform_gpu_fan);
+                if (!gpu->is_apu() || use_platform) {
+                    ImguiNextColumnOrNewRow();
+                    int display_fan = use_platform ? cpuStats.GetPlatformGpuFanSpeed() : gpu->metrics.fan_speed;
+                    right_aligned_text(text_color, HUDElements.ralign_width, "%i", display_fan);
                     ImGui::SameLine(0, 1.0f);
-                    HUDElements.TextColored(HUDElements.colors.text, "FAN");
+                    if (gpu->metrics.fan_rpm || use_platform) {
+                        ImGui::PushFont(HUDElements.sw_stats->font_small);
+                        HUDElements.TextColored(HUDElements.colors.text, "RPM");
+                    } else {
+                        HUDElements.TextColored(HUDElements.colors.text, "%%");
+                        ImGui::PushFont(HUDElements.sw_stats->font_small);
+                        ImGui::SameLine(0, 1.0f);
+                        HUDElements.TextColored(HUDElements.colors.text, "FAN");
+                    }
+                    ImGui::PopFont();
                 }
-                ImGui::PopFont();
             }
 
             if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_gpu_core_clock]){

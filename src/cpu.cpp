@@ -119,6 +119,10 @@ CPUStats::~CPUStats()
         fclose(m_platformFanFile);
         m_platformFanFile = nullptr;
     }
+    if (m_platformGpuFanFile) {
+        fclose(m_platformGpuFanFile);
+        m_platformGpuFanFile = nullptr;
+    }
 }
 
 bool CPUStats::Init()
@@ -347,6 +351,7 @@ bool CPUStats::UpdateCpuTemp() {
 bool CPUStats::UpdatePlatformFanSpeed() {
     if (!GetPlatformFanFile()) {
         m_platformFanSpeed = -1;
+        m_platformGpuFanSpeed = -1;
         return false;
     }
 
@@ -356,6 +361,15 @@ bool CPUStats::UpdatePlatformFanSpeed() {
     int fan_speed = 0;
     bool ret = fscanf(m_platformFanFile, "%d", &fan_speed) == 1;
     m_platformFanSpeed = ret ? fan_speed / m_platformFanDivisor : -1;
+
+    if (m_platformGpuFanFile) {
+        rewind(m_platformGpuFanFile);
+        fflush(m_platformGpuFanFile);
+        int gpu_fan_speed = 0;
+        bool ret2 = fscanf(m_platformGpuFanFile, "%d", &gpu_fan_speed) == 1;
+        m_platformGpuFanSpeed = ret2 ? gpu_fan_speed / m_platformFanDivisor : -1;
+    }
+
     return ret;
 }
 
@@ -787,6 +801,11 @@ bool CPUStats::GetPlatformFanFile() {
 
         SPDLOG_DEBUG("hwmon: using platform fan input: {}", input);
         m_platformFanFile = fopen(input.c_str(), "r");
+        if (m_platformFanFile && name == "acer") {
+            std::string input2 = path + "/fan2_input";
+            if (file_exists(input2))
+                m_platformGpuFanFile = fopen(input2.c_str(), "r");
+        }
         return m_platformFanFile != nullptr;
     }
 
