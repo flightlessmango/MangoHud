@@ -1,0 +1,27 @@
+[Desktop Entry]
+Name=Mangohudctl
+Comment=Control Mangoapp over D-Bus
+Type=Application
+Categories=Utility
+Icon=@icon_name@
+Actions=ToggleHUD;HideHUD;ShowHUD;ReloadConfig
+TryExec=mangohudctl
+Exec=mangohudctl toggle no_display
+StartupNotify=false
+Terminal=false
+X-KDE-GlobalShortcutType=Application
+
+[Desktop Action ToggleHUD]
+Name=Toggle HUD Display
+Exec=mangohudctl toggle no_display
+X-KDE-Shortcuts=Shift+F12
+[Desktop Action HideHUD]
+Name=Hide HUD Display
+Exec=mangohudctl set no_display true
+[Desktop Action ShowHUD]
+Name=Show HUD Display
+Exec=mangohudctl set no_display false
+[Desktop Action ReloadConfig]
+Name=Reload Config File
+Exec=mangohudctl set reload_config true
+X-KDE-Shortcuts=Shift+F4
