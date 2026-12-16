@@ -779,6 +779,8 @@ bool CPUStats::GetPlatformFanFile() {
             m_platformFanDivisor = 1;
         } else if (name.find("slg4ax46073v") != std::string::npos) {
             m_platformFanDivisor = 2;
+        } else if (name == "acer") {
+            m_platformFanDivisor = 1;
         } else {
             continue;
         }
