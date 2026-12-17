@@ -256,12 +256,6 @@ HudLayout layout_hud(const hudTable& table, Font& fonts, std::string_view inheri
                 continue;
             }
             auto cell = measure_cell(*row[c], c, cols, table, fonts, face, font_path, reserve_overrides);
-            if (cell.layout.separator_text) {
-                const auto& run = *cell.layout.separator_text;
-                auto& gap = gaps[c + cell.span - 1];
-                gap = std::max(gap, text_bounds(run.text, run.font, run.font_size).GetWidth() +
-                                        outline_space * 2.0f);
-            }
             const auto& style = hud_cell_style(*cell.layout.cell);
             const float size = style.font_size > 0.0f ? style.font_size : table.font_size * style.font_scale;
             auto* baked = face->GetFontBaked(size);
@@ -354,10 +348,8 @@ HudLayout layout_hud(const hudTable& table, Font& fonts, std::string_view inheri
             if (layout.separator_text) {
                 auto& run = *layout.separator_text;
                 const auto bounds = text_bounds(run.text, run.font, run.font_size);
-                run.pos += ImVec2(layout.bounds.Max.x +
-                                      (gaps[cell.column + cell.span - 1] - bounds.GetWidth()) * 0.5f,
+                run.pos += ImVec2(layout.bounds.Max.x - bounds.GetWidth() * 0.5f,
                                   y + (height - bounds.GetHeight()) * 0.5f);
-                out.bounds.Max.x = layout.bounds.Max.x + gaps[cell.column + cell.span - 1];
             }
             if (layout.separator)
                 layout.separator->Translate({layout.bounds.Max.x - 1.0f,
