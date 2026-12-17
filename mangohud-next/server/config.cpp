@@ -83,20 +83,34 @@ static bool validate_table(const YAML::Node& table) {
     return true;
 }
 
+static YAML::Node config_windows(const YAML::Node& doc) {
+    if (const auto windows = doc["windows"])
+        return windows;
+    if (const auto hud = doc["hud"]; hud && hud.IsMap())
+        return hud["windows"];
+    return YAML::Node(YAML::NodeType::Undefined);
+}
+
 static bool validate_yaml(const YAML::Node& doc) {
-    const auto hud = doc["hud"];
-    if (hud) {
-        const auto windows = hud["windows"];
+    const auto windows = config_windows(doc);
+    if (const auto hud = doc["hud"]) {
+        if (doc["windows"]) {
+            SPDLOG_ERROR("config must define either windows or hud.windows");
+            return false;
+        }
         if (!windows) {
             SPDLOG_ERROR("invalid config: hud.windows missing");
             return false;
         }
+    }
+
+    if (windows) {
         if (!windows.IsSequence()) {
-            SPDLOG_ERROR("hud.windows is not a list");
+            SPDLOG_ERROR("windows is not a list");
             return false;
         }
         if (windows.size() == 0) {
-            SPDLOG_ERROR("hud.windows must contain at least one window");
+            SPDLOG_ERROR("windows must contain at least one window");
             return false;
         }
 
@@ -437,9 +451,8 @@ bool Config::parse_table_yaml(HudConfig& hud, YAML::Node doc) {
     const int font_size = get<int>("font_size");
     std::lock_guard lock(m);
     hud.windows.clear();
-    const auto hud_node = doc["hud"];
-    if (hud_node) {
-        for (const auto& window_node : hud_node["windows"]) {
+    if (const auto windows = config_windows(doc)) {
+        for (const auto& window_node : windows) {
             HudWindow window;
             if (window_node["background"])
                 window.background = window_node["background"].as<bool>();
@@ -495,6 +508,8 @@ void Config::parse_table(std::string file) {
         }
 
         parse_table_yaml(*hud, doc);
+        if (doc["hud"])
+            SPDLOG_WARN("hud.windows is deprecated; move windows to the top level");
         return;
 
     } catch (const YAML::BadFile& e) {

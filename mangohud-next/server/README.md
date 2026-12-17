@@ -22,7 +22,7 @@ service and D-Bus activation entry pass `--stop-on-idle`.
 
 ## Configuration Format
 
-The config file is YAML. `options` is optional. A layout can be defined as `hud.windows`, or as `hud_table` for a single default window.
+The config file is YAML. `options` is optional. Define the layout with a top-level `windows` list.
 
 ```yaml
 options:
@@ -30,18 +30,17 @@ options:
   fps_limit: 0.0
   output: app
 
-hud:
-  windows:
-    - position: [10, 10]
-      background: true
-      table:
-        padding: 8
-        col_gap: 8
-        rows:
-          - [ {text: GPU}, {value: [GPU, 0, LOAD]} ]
+windows:
+  - position: [10, 10]
+    background: true
+    table:
+      padding: 8
+      col_gap: 8
+      rows:
+        - [ {text: GPU}, {value: [GPU, 0, LOAD]} ]
 ```
 
-`hud_table.rows` is required when using the single-window form. `hud.windows[].table.rows` is required when using the window form.
+Each window requires `table.rows`. Existing configs using `hud.windows` or `hud_table` still work. Use either `windows` or `hud.windows` in a file.
 
 The config file is watched while MangoHud Next is running. Changes are reloaded automatically when the file timestamp or size changes.
 
@@ -85,7 +84,7 @@ busctl --user call io.mangohud.socket /io/mangohud/socket io.mangohud.socket1 to
 
 ## Hud Windows
 
-Each entry in `hud.windows` defines one hud window.
+Each entry in `windows` defines one hud window.
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -152,13 +151,14 @@ Use `format` with an ordered list of metric references in `values` to combine
 values and literal text into one cell:
 
 ```yaml
-hud_table:
-  rows:
-    - - text: RAM
-      - format: "%.1f / %.1f"
-        unit: GiB
-        values: [[RAM, USED], [RAM, TOTAL]]
-        align: right
+windows:
+  - table:
+      rows:
+        - - text: RAM
+          - format: "%.1f / %.1f"
+            unit: GiB
+            values: [[RAM, USED], [RAM, TOTAL]]
+            align: right
 ```
 
 This displays `7.2 / 31.0 GiB` in one cell. The template uses printf syntax.
@@ -214,11 +214,12 @@ cumulative number of rendered frames received by the server.
 `HDR` reports the application's color space as `HDR`, `SDR`, or `UNKNOWN`.
 
 ```yaml
-hud_table:
-  rows:
-    - [ {text: "Min frametime"}, {value: FRAMETIME_MIN, precision: 2} ]
-    - [ {text: "Max frametime"}, {value: FRAMETIME_MAX, precision: 2} ]
-    - [ {text: HDR}, {value: HDR} ]
+windows:
+  - table:
+      rows:
+        - [ {text: "Min frametime"}, {value: FRAMETIME_MIN, precision: 2} ]
+        - [ {text: "Max frametime"}, {value: FRAMETIME_MAX, precision: 2} ]
+        - [ {text: HDR}, {value: HDR} ]
 ```
 
 Some single-name references are backed by small shell commands:
@@ -249,31 +250,32 @@ options:
   fps_limit: 0.0
   output: app
 
-hud_table:
-  rows:
-    - [ {text: GPU, color: "2e9762FF", font_scale: 0.75},
-        {value: [GPU, 0, LOAD], unit: "%"},
-        {value: [GPU, 0, TEMP]}
-      ]
+windows:
+  - table:
+      rows:
+        - [ {text: GPU, color: "2e9762FF", font_scale: 0.75},
+            {value: [GPU, 0, LOAD], unit: "%"},
+            {value: [GPU, 0, TEMP]}
+          ]
 
-    - [ null,
-        {value: [GPU, 0, CORE_CLOCK]},
-        {value: [GPU, 0, POWER]}
-      ]
+        - [ null,
+            {value: [GPU, 0, CORE_CLOCK]},
+            {value: [GPU, 0, POWER]}
+          ]
 
-    - [ {text: CPU, color: "2e97cbFF"},
-        {value: [CPU, LOAD], unit: "%"},
-        {value: [CPU, TEMP]}
-      ]
+        - [ {text: CPU, color: "2e97cbFF"},
+            {value: [CPU, LOAD], unit: "%"},
+            {value: [CPU, TEMP]}
+          ]
 
-    - [ {text: VULKAN, color: "eb5b5bFF"},
-        {value: FPS},
-        {value: FRAMETIME, precision: 2}
-      ]
+        - [ {text: VULKAN, color: "eb5b5bFF"},
+            {value: FPS},
+            {value: FRAMETIME, precision: 2}
+          ]
 
-    - [ {graph: FRAMETIMES} ]
+        - [ {graph: FRAMETIMES} ]
 
-    - [ {text: Kernel},
-        {exec: "uname -r"}
-      ]
+        - [ {text: Kernel},
+            {exec: "uname -r"}
+          ]
 ```
