@@ -56,7 +56,7 @@ std::map<std::string, float> get_process_memory(pid_t pid)
     std::ifstream file(f);
 
     if (!file.is_open()) {
-        SPDLOG_ERROR("can't open {}", f);
+        SPDLOG_DEBUG("can't open {}", f);
         return ret;
     }
 
@@ -77,9 +77,9 @@ std::map<std::string, float> get_process_memory(pid_t pid)
         last_idx = idx + 1;
     }
 
-    ret["resident"] = meminfo[1];
-    ret["shared"]   = meminfo[2];
-    ret["virtual"]  = meminfo[0];
+    ret["resident"] = meminfo[1] / 1024.f / 1024.f / 1024.f;
+    ret["shared"]   = meminfo[2] / 1024.f / 1024.f / 1024.f;
+    ret["virtual"]  = meminfo[0] / 1024.f / 1024.f / 1024.f;
 
     return ret;
 }
