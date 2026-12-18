@@ -47,6 +47,7 @@ struct swapchain_stats {
    struct frame_stat stats_min, stats_max;
    struct frame_stat frames_stats[200];
 
+   ImVector<ImWchar> font_glyph_ranges;
    ImFont* font_small = nullptr;
    ImFont* font_text = nullptr;
    ImFont* font_secondary = nullptr;
@@ -161,7 +162,7 @@ void init_cpu_stats(overlay_params& params);
 void check_keybinds(overlay_params& params, const char* keymap = nullptr);
 void init_system_info(void);
 void check_for_vkbasalt_and_gamemode();
-void create_fonts(ImFontAtlas* font_atlas, const overlay_params& params, ImFont*& small_font, ImFont*& text_font, ImFont*& secondary_font);
+void create_fonts(ImFontAtlas* font_atlas, const overlay_params& params, swapchain_stats& stats);
 void right_aligned_text(ImVec4& col, float off_x, const char *fmt, ...);
 void center_text(const std::string& text);
 ImVec4 change_on_load_temp(LOAD_DATA& data, unsigned current);
