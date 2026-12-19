@@ -334,8 +334,6 @@ public:
                 info.renderMinor = drm_props.renderMinor;
             if (driver_props.driverInfo[0] != '\0')
                 info.vulkanDriver = driver_props.driverInfo;
-            if (props2.properties.deviceName[0] != '\0')
-                info.gpuName = clean_gpu_name(props2.properties.deviceName);
         }
         layer->ipc->set_client_info(std::move(info));
 

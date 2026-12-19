@@ -537,8 +537,6 @@ OverlayGL::OverlayGL(Display* xdpy_, std::shared_ptr<IPCClient> ipc_) : xdpy(xdp
         if (!xdpy)
             info.renderMinor = renderer;
         info.engineName = pEngineName;
-        if (const GLubyte* gpu_name = glGetString(GL_RENDERER))
-            info.gpuName = clean_gpu_name(reinterpret_cast<const char*>(gpu_name));
         ipc->set_client_info(std::move(info));
     }
     ipc->start(4);

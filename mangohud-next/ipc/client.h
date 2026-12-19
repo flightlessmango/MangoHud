@@ -168,7 +168,6 @@ public:
     std::string name;
     std::string pEngineName;
     std::string vulkanDriver;
-    std::string gpuName;
     uint32_t resolutionWidth = 0;
     uint32_t resolutionHeight = 0;
     HDR hdr;

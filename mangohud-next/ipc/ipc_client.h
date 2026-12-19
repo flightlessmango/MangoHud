@@ -54,7 +54,6 @@ public:
         int64_t renderMinor = -1;
         std::string engineName;
         std::string vulkanDriver;
-        std::string gpuName;
     };
 
     void set_client_info(ClientInfo info);

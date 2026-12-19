@@ -378,14 +378,13 @@ bool IPCClient::on_connect() {
 
         r = sd_bus_message_append(
             msg,
-            "tsxiisssbb",
+            "tsxiissbb",
             abi_hash,
             info.engineName.c_str(),
             info.renderMinor,
             (buffer_size),
             raw_api,
             info.vulkanDriver.c_str(),
-            info.gpuName.c_str(),
             waylandDisplay.c_str(),
             static_cast<int>(gamescopeSession),
             static_cast<int>(waylandSurface)
