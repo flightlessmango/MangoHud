@@ -7,6 +7,7 @@
 #include <GL/glext.h>
 #include <GL/glx.h>
 
+#include <array>
 #include <cstdio>
 #include <cstring>
 #include <sys/stat.h>
@@ -153,6 +154,8 @@ struct GLState {
     }
 };
 
+int64_t render_minor_for_uuid(const std::array<uint8_t, 16>& uuid);
+
 class EGL {
 public:
     EGL();
@@ -194,6 +197,7 @@ private:
 class GLX {
 public:
     GLX();
+    static std::array<uint8_t, 16> device_uuid();
 
     bool import_dmabuf(const Fdinfo& fdinfo, GLuint& tex, GLuint& memobj, int f);
     bool import_opaque_fd(GLuint tex, const Fdinfo& fdinfo, GLuint& memobj, int f);

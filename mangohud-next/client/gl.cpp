@@ -9,6 +9,43 @@
 #include <cstdlib>
 #include <iterator>
 
+std::array<uint8_t, 16> GLX::device_uuid()
+{
+    if (!glXGetCurrentContext())
+        return {};
+
+    const auto* version = reinterpret_cast<const char*>(glGetString(GL_VERSION));
+    if (!version || version[0] < '3')
+        return {};
+
+    GLint extension_count = 0;
+    glGetIntegerv(GL_NUM_EXTENSIONS, &extension_count);
+    bool has_memory_object = false;
+    for (GLint i = 0; i < extension_count; ++i) {
+        const auto* extension = reinterpret_cast<const char*>(glGetStringi(GL_EXTENSIONS, i));
+        if (extension && std::strcmp(extension, "GL_EXT_memory_object") == 0) {
+            has_memory_object = true;
+            break;
+        }
+    }
+    if (!has_memory_object)
+        return {};
+
+    const auto get_device = reinterpret_cast<PFNGLGETUNSIGNEDBYTEI_VEXTPROC>(
+        glXGetProcAddressARB(reinterpret_cast<const GLubyte*>("glGetUnsignedBytei_vEXT")));
+    if (!get_device)
+        return {};
+
+    GLint count = 0;
+    glGetIntegerv(GL_NUM_DEVICE_UUIDS_EXT, &count);
+    if (count != 1)
+        return {};
+
+    std::array<uint8_t, GL_UUID_SIZE_EXT> uuid{};
+    get_device(GL_DEVICE_UUID_EXT, 0, uuid.data());
+    return uuid;
+}
+
 GLX::GLX() {
     p_glCreateMemoryObjectsEXT = (PFNGLCREATEMEMORYOBJECTSEXTPROC)glx_gp("glCreateMemoryObjectsEXT");
     p_glDeleteMemoryObjectsEXT = (PFNGLDELETEMEMORYOBJECTSEXTPROC)glx_gp("glDeleteMemoryObjectsEXT");
@@ -207,6 +244,54 @@ EGL::EGL() {
     p_eglGetPlatformDisplayEXT      = (PFNEGLGETPLATFORMDISPLAYEXTPROC)real_eglGetProcAddress("eglGetPlatformDisplayEXT");
     p_eglQueryDmaBufModifiersEXT    = (PFNEGLQUERYDMABUFMODIFIERSEXTPROC)real_eglGetProcAddress("eglQueryDmaBufModifiersEXT");
     p_eglQueryDevicesEXT            = (PFNEGLQUERYDEVICESEXTPROC)real_eglGetProcAddress("eglQueryDevicesEXT");
+}
+
+int64_t render_minor_for_uuid(const std::array<uint8_t, 16>& uuid)
+{
+    if (uuid == std::array<uint8_t, 16>{})
+        return -1;
+
+    const auto query_devices = reinterpret_cast<PFNEGLQUERYDEVICESEXTPROC>(
+        eglGetProcAddress("eglQueryDevicesEXT"));
+    const auto query_string = reinterpret_cast<PFNEGLQUERYDEVICESTRINGEXTPROC>(
+        eglGetProcAddress("eglQueryDeviceStringEXT"));
+    const auto query_binary = reinterpret_cast<PFNEGLQUERYDEVICEBINARYEXTPROC>(
+        eglGetProcAddress("eglQueryDeviceBinaryEXT"));
+    if (!query_devices || !query_string || !query_binary)
+        return -1;
+
+    EGLint count = 0;
+    if (!query_devices(0, nullptr, &count) || count <= 0)
+        return -1;
+
+    std::vector<EGLDeviceEXT> devices(count);
+    if (!query_devices(count, devices.data(), &count))
+        return -1;
+
+    for (EGLint i = 0; i < count; ++i) {
+        const auto device = devices[i];
+        const char* extensions = query_string(device, EGL_EXTENSIONS);
+        if (!extensions || !std::strstr(extensions, "EGL_EXT_device_persistent_id") ||
+            !std::strstr(extensions, "EGL_EXT_device_drm_render_node"))
+            continue;
+
+        std::array<uint8_t, 16> egl_uuid{};
+        EGLint size = 0;
+        if (!query_binary(device, EGL_DEVICE_UUID_EXT, egl_uuid.size(), egl_uuid.data(), &size) ||
+            size != static_cast<EGLint>(egl_uuid.size()) || egl_uuid != uuid)
+            continue;
+
+        const char* path = query_string(device, EGL_DRM_RENDER_NODE_FILE_EXT);
+        if (path) {
+            const auto render_minor = render_minor_from_path(path);
+            if (render_minor >= 0) {
+                SPDLOG_DEBUG("GLX UUID matched EGL renderD{}", render_minor);
+                return render_minor;
+            }
+        }
+    }
+
+    return -1;
 }
 
 int64_t EGL::renderer(EGLDisplay dpy) {
@@ -449,7 +534,8 @@ OverlayGL::OverlayGL(Display* xdpy_, std::shared_ptr<IPCClient> ipc_) : xdpy(xdp
 
     if (!ipc->waylandSurface) {
         auto info = ipc->get_client_info();
-        info.renderMinor = renderer;
+        if (!xdpy)
+            info.renderMinor = renderer;
         info.engineName = pEngineName;
         if (const GLubyte* gpu_name = glGetString(GL_RENDERER))
             info.gpuName = clean_gpu_name(reinterpret_cast<const char*>(gpu_name));

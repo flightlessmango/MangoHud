@@ -146,7 +146,14 @@ static bool present_wayland(EGLSurface surf) {
 
 static void mangohud(Display *dpy = nullptr, GLXDrawable drawable = 0) {
     auto api = dpy ? Backend::GLX : Backend::EGL;
-    if (!ipc) ipc = std::make_shared<IPCClient>(api);
+    if (!ipc) {
+        ipc = std::make_shared<IPCClient>(api);
+        if (api == Backend::GLX) {
+            auto info = ipc->get_client_info();
+            info.renderMinor = render_minor_for_uuid(GLX::device_uuid());
+            ipc->set_client_info(std::move(info));
+        }
+    }
     if (dpy)
         ipc->set_hdr_status(HDR::State::Unknown);
     if (dpy && drawable) {
