@@ -11,7 +11,6 @@
 #include <cstdio>
 #include <cstring>
 #include <sys/stat.h>
-#include <dlfcn.h>
 #include <thread>
 #include <unordered_map>
 #include "../ipc/ipc_client.h"
@@ -161,7 +160,7 @@ public:
     EGL();
 
     int64_t renderer(EGLDisplay dpy = EGL_NO_DISPLAY);
-    EGLDisplay import_dmabuf(const Fdinfo& fdinfo, GLuint& tex, EGLImageKHR& image, int f, Display* xdpy = nullptr);
+    EGLDisplay import_dmabuf(const Fdinfo& fdinfo, GLuint& tex, EGLImageKHR& image, int f);
 
     CtxRes* ctx() {
         EGLContext c = eglGetCurrentContext();
@@ -179,19 +178,13 @@ public:
 private:
     std::mutex ctx_m;
     std::unordered_map<EGLContext, CtxRes> contexts;
-    PFNEGLGETPROCADDRESSPROC            real_eglGetProcAddress          = nullptr;
-    PFNEGLDESTROYIMAGEKHRPROC           p_eglDestroyImageKHR            = nullptr;
     PFNGLEGLIMAGETARGETTEXTURE2DOESPROC p_glEGLImageTargetTexture2DOES  = nullptr;
     PFNEGLCREATEIMAGEKHRPROC            p_eglCreateImageKHR             = nullptr;
     PFNEGLQUERYDISPLAYATTRIBEXTPROC     p_eglQueryDisplayAttribEXT      = nullptr;
     PFNEGLQUERYDEVICESTRINGEXTPROC      p_eglQueryDeviceStringEXT       = nullptr;
-    PFNEGLGETPLATFORMDISPLAYEXTPROC     p_eglGetPlatformDisplayEXT      = nullptr;
     PFNEGLQUERYDMABUFMODIFIERSEXTPROC   p_eglQueryDmaBufModifiersEXT    = nullptr;
-    PFNEGLQUERYDEVICESEXTPROC           p_eglQueryDevicesEXT            = nullptr;
 
-    EGLDisplay display_from_glx(Display* xdpy);
     bool display_supports_modifier(EGLDisplay dpy, uint32_t fourcc, uint64_t modifier);
-    EGLDisplay display_from_device_for_modifier(uint32_t fourcc, uint64_t modifier);
 };
 
 class GLX {
@@ -290,7 +283,7 @@ private:
 
         r = egl->ctx();
         if (r)
-            buf->egl_dpy = egl->import_dmabuf(fdinfo, buf->tex, buf->image, fd, nullptr);
+            buf->egl_dpy = egl->import_dmabuf(fdinfo, buf->tex, buf->image, fd);
 
         if (buf->egl_dpy != EGL_NO_DISPLAY)
             imported = true;

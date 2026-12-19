@@ -217,33 +217,16 @@ static bool framebuffer_encodes_srgb(GLint fbo) {
 }
 
 EGL::EGL() {
-    auto g_libEGL = dlopen("libEGL.so.1", RTLD_LAZY | RTLD_LOCAL);
-    if (!g_libEGL) {
-        fprintf(stderr, "dlopen libEGL failed: %s\n", dlerror());
-        return;
-    }
-
-    dlerror();
-    real_eglGetProcAddress =
-        (__eglMustCastToProperFunctionPointerType (*)(const char*))dlsym(g_libEGL, "eglGetProcAddress");
-    const char* err = dlerror();
-    if (err || !real_eglGetProcAddress) {
-        fprintf(stderr, "dlsym eglGetProcAddress failed: %s\n", err ? err : "unknown");
-        real_eglGetProcAddress = nullptr;
-        return;
-    }
-
-    p_eglCreateImageKHR             = (PFNEGLCREATEIMAGEKHRPROC)real_eglGetProcAddress("eglCreateImageKHR");
-    p_eglDestroyImageKHR            = (PFNEGLDESTROYIMAGEKHRPROC)real_eglGetProcAddress("eglDestroyImageKHR");
-    p_glEGLImageTargetTexture2DOES  = (PFNGLEGLIMAGETARGETTEXTURE2DOESPROC)real_eglGetProcAddress("glEGLImageTargetTexture2DOES");
-    p_eglQueryDeviceStringEXT       = (PFNEGLQUERYDEVICESTRINGEXTPROC)real_eglGetProcAddress("eglQueryDeviceStringEXT");
-    p_eglQueryDisplayAttribEXT      = (PFNEGLQUERYDISPLAYATTRIBEXTPROC)real_eglGetProcAddress("eglQueryDisplayAttribEXT");
-    p_eglQueryDeviceStringEXT       = (PFNEGLQUERYDEVICESTRINGEXTPROC)real_eglGetProcAddress("eglQueryDeviceStringEXT");
-    p_eglQueryDisplayAttribEXT      = (PFNEGLQUERYDISPLAYATTRIBEXTPROC)real_eglGetProcAddress("eglQueryDisplayAttribEXT");
-    p_eglQueryDeviceStringEXT       = (PFNEGLQUERYDEVICESTRINGEXTPROC)real_eglGetProcAddress("eglQueryDeviceStringEXT");
-    p_eglGetPlatformDisplayEXT      = (PFNEGLGETPLATFORMDISPLAYEXTPROC)real_eglGetProcAddress("eglGetPlatformDisplayEXT");
-    p_eglQueryDmaBufModifiersEXT    = (PFNEGLQUERYDMABUFMODIFIERSEXTPROC)real_eglGetProcAddress("eglQueryDmaBufModifiersEXT");
-    p_eglQueryDevicesEXT            = (PFNEGLQUERYDEVICESEXTPROC)real_eglGetProcAddress("eglQueryDevicesEXT");
+    p_eglCreateImageKHR = reinterpret_cast<PFNEGLCREATEIMAGEKHRPROC>(
+        eglGetProcAddress("eglCreateImageKHR"));
+    p_glEGLImageTargetTexture2DOES = reinterpret_cast<PFNGLEGLIMAGETARGETTEXTURE2DOESPROC>(
+        eglGetProcAddress("glEGLImageTargetTexture2DOES"));
+    p_eglQueryDeviceStringEXT = reinterpret_cast<PFNEGLQUERYDEVICESTRINGEXTPROC>(
+        eglGetProcAddress("eglQueryDeviceStringEXT"));
+    p_eglQueryDisplayAttribEXT = reinterpret_cast<PFNEGLQUERYDISPLAYATTRIBEXTPROC>(
+        eglGetProcAddress("eglQueryDisplayAttribEXT"));
+    p_eglQueryDmaBufModifiersEXT = reinterpret_cast<PFNEGLQUERYDMABUFMODIFIERSEXTPROC>(
+        eglGetProcAddress("eglQueryDmaBufModifiersEXT"));
 }
 
 int64_t render_minor_for_uuid(const std::array<uint8_t, 16>& uuid)
@@ -322,14 +305,8 @@ int64_t EGL::renderer(EGLDisplay dpy) {
     return render_minor_from_path(render);
 }
 
-EGLDisplay EGL::import_dmabuf(const Fdinfo& fdinfo, GLuint& tex, EGLImageKHR& image, int f, Display* xdpy) {
+EGLDisplay EGL::import_dmabuf(const Fdinfo& fdinfo, GLuint& tex, EGLImageKHR& image, int f) {
     EGLDisplay dpy = eglGetCurrentDisplay();
-
-    // if (dpy == EGL_NO_DISPLAY)
-    //     dpy = display_from_device_for_modifier(fdinfo.fourcc, fdinfo.modifier);
-
-    // if (dpy == EGL_NO_DISPLAY && xdpy)
-    //     dpy = display_from_glx(xdpy);
 
     if (dpy == EGL_NO_DISPLAY) return dpy;
 
@@ -386,62 +363,6 @@ EGLDisplay EGL::import_dmabuf(const Fdinfo& fdinfo, GLuint& tex, EGLImageKHR& im
     }
 
     return dpy;
-}
-
-EGLDisplay EGL::display_from_glx(Display* xdpy) {
-    if (!xdpy)
-        return EGL_NO_DISPLAY;
-
-    EGLDisplay dpy = EGL_NO_DISPLAY;
-    dpy = p_eglGetPlatformDisplayEXT(EGL_PLATFORM_X11_EXT, reinterpret_cast<void*>(xdpy), nullptr);
-    if (dpy == EGL_NO_DISPLAY) dpy = eglGetDisplay(reinterpret_cast<EGLNativeDisplayType>(xdpy));
-
-    if (!eglInitialize(dpy, nullptr, nullptr)) {
-        SPDLOG_ERROR("eglInitialize failed: 0x{:x}", eglGetError());
-        return EGL_NO_DISPLAY;
-    }
-
-    return dpy;
-}
-
-EGLDisplay EGL::display_from_device_for_modifier(uint32_t fourcc, uint64_t modifier) {
-    if (!p_eglQueryDevicesEXT || !p_eglGetPlatformDisplayEXT)
-        return EGL_NO_DISPLAY;
-
-    EGLint count = 0;
-    if (!p_eglQueryDevicesEXT(0, nullptr, &count) || count <= 0)
-        return EGL_NO_DISPLAY;
-
-    std::vector<EGLDeviceEXT> devices(count);
-    if (!p_eglQueryDevicesEXT(count, devices.data(), &count))
-        return EGL_NO_DISPLAY;
-
-    for (EGLint i = 0; i < count; i++) {
-        EGLDisplay dpy = p_eglGetPlatformDisplayEXT(
-            EGL_PLATFORM_DEVICE_EXT,
-            devices[i],
-            nullptr
-        );
-
-        if (dpy == EGL_NO_DISPLAY)
-            continue;
-
-        if (!eglInitialize(dpy, nullptr, nullptr))
-            continue;
-
-        SPDLOG_INFO(
-            "EGLDevice[{}] vendor: {}",
-            i,
-            eglQueryString(dpy, EGL_VENDOR)
-        );
-
-        if (display_supports_modifier(dpy, fourcc, modifier))
-            return dpy;
-
-        eglTerminate(dpy);
-    }
-
-    return EGL_NO_DISPLAY;
 }
 
 // static const char* safe_str(const GLubyte* s) {
