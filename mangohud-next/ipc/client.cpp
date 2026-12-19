@@ -247,7 +247,10 @@ int Client::on_connect(sd_bus_message* m, void* userdata, sd_bus_error* ret_erro
             SPDLOG_DEBUG("wayland: feedback render minor={} display={}", renderer, self->wayland_display);
         }
     }
-    self->renderer = std::make_unique<Renderer>(self->server, self.get(), render_minor, buffer_size);
+    const bool allow_opaque = static_cast<Backend>(raw_api) == Backend::GLX &&
+                              self->output_mode == OutputMode::Inject;
+    self->renderer = std::make_unique<Renderer>(self->server, self.get(), render_minor,
+                                                buffer_size, allow_opaque);
 
     self->send_config();
 

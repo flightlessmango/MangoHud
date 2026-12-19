@@ -59,10 +59,13 @@ bool Renderer::Resources::init_method(int64_t render_minor, int buffer_size, uin
         vk = server->vk(render_minor);
         if (!vk)
             return false;
+        if (opaque && vk->renderer != render_minor)
+            return false;
 
         if (!vk->init_client(buffers, cmd_pool, w, h, size, opaque))
             return false;
 
+        SPDLOG_DEBUG("Using {} export on renderD{}", opaque ? "opaque FD" : "DMA-BUF", vk->renderer);
         vk->init_imgui();
         return true;
     };
@@ -118,11 +121,13 @@ Renderer::Resources::~Resources()
         egl->destroy_client(buffers);
 }
 
-Renderer::Renderer(MangoHudServer* server_, Client* client_, int64_t render_minor_, int buffer_size_)
+Renderer::Renderer(MangoHudServer* server_, Client* client_, int64_t render_minor_, int buffer_size_,
+                   bool allow_opaque_)
     : server(server_),
       client(client_),
       render_minor(render_minor_),
-      buffer_size(buffer_size_)
+      buffer_size(buffer_size_),
+      allow_opaque(allow_opaque_)
 {
     hidden = server->config->hide_hud.load();
     apply_method_or_next(default_method);
@@ -224,6 +229,8 @@ bool Renderer::apply_method(ExportMethod method)
 bool Renderer::apply_method_or_next(ExportMethod method)
 {
     for (int32_t next = static_cast<int32_t>(method); next < static_cast<int32_t>(COUNT); next++) {
+        if (next == OPAQUE_VULKAN && (!allow_opaque || render_minor < 0))
+            continue;
         if (apply_method(static_cast<ExportMethod>(next)))
             return true;
     }
