@@ -91,3 +91,5 @@ public:
     cpu_info_t get_info();
     std::vector<core_info_t> get_core_info();
 };
+
+std::optional<int> get_platform_fan_speed();

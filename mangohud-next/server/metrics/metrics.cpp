@@ -172,6 +172,9 @@ void Metrics::update() {
         new_metrics["CPU"]["POWER"] = {(int)cpu_metrics.power, "W"};
         new_metrics["CPU"]["UNCORE_POWER"] = {(int)cpu_metrics.uncore_power, "W"};
 
+        if (auto fan_speed = get_platform_fan_speed())
+            new_metrics["CPU"]["FAN_SPEED"] = {*fan_speed, "RPM"};
+
         auto core_metrics = cpu.get_core_info();
 
         if (!core_metrics.empty()) {
