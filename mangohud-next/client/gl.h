@@ -12,13 +12,14 @@
 #include <cstring>
 #include <sys/stat.h>
 #include <thread>
-#include <unordered_map>
 #include "../ipc/ipc_client.h"
 #include "file_utils.h"
 #include "../render/shared.h"
+#include "../server/common/helpers.hpp"
 #include <VkBootstrap.h>
 
 struct dmabuf {
+    GLXContext owner = glXGetCurrentContext();
     GLuint tex = 0;
     GLuint memobj = 0;
     EGLImageKHR image = EGL_NO_IMAGE_KHR;
@@ -43,7 +44,7 @@ struct dmabuf {
             egl_dpy = EGL_NO_DISPLAY;
         }
 
-        if (glXGetCurrentContext()) {
+        if (owner && owner == glXGetCurrentContext()) {
             if (memobj != 0) {
                 glDeleteMemoryObjectsEXT(1, &memobj);
                 memobj = 0;
@@ -57,6 +58,8 @@ struct dmabuf {
 };
 
 struct CtxRes {
+    GLXContext glx_context = nullptr;
+    EGLContext egl_context = EGL_NO_CONTEXT;
     GLuint prog = 0;
     GLuint vao = 0;
     GLuint vbo = 0;
@@ -162,22 +165,9 @@ public:
     int64_t renderer(EGLDisplay dpy = EGL_NO_DISPLAY);
     EGLDisplay import_dmabuf(const Fdinfo& fdinfo, GLuint& tex, EGLImageKHR& image, int f);
 
-    CtxRes* ctx() {
-        EGLContext c = eglGetCurrentContext();
-        if (c == EGL_NO_CONTEXT) return nullptr;
-        std::lock_guard<std::mutex> lk(ctx_m);
-        return &contexts[c];
-    }
-
-    void reinit_ctx() {
-        std::lock_guard<std::mutex> lk(ctx_m);
-        for (auto& [ctx, res] : contexts)
-            res.inited = false;
-    }
+    static std::shared_ptr<CtxRes> ctx();
 
 private:
-    std::mutex ctx_m;
-    std::unordered_map<EGLContext, CtxRes> contexts;
     PFNGLEGLIMAGETARGETTEXTURE2DOESPROC p_glEGLImageTargetTexture2DOES  = nullptr;
     PFNEGLCREATEIMAGEKHRPROC            p_eglCreateImageKHR             = nullptr;
     PFNEGLQUERYDISPLAYATTRIBEXTPROC     p_eglQueryDisplayAttribEXT      = nullptr;
@@ -191,26 +181,13 @@ class GLX {
 public:
     GLX();
     static std::array<uint8_t, 16> device_uuid();
+    static std::shared_ptr<CtxRes> ctx();
+    static inline Collection<CtxRes> contexts;
 
     bool import_dmabuf(const Fdinfo& fdinfo, GLuint& tex, GLuint& memobj, int f);
     bool import_opaque_fd(GLuint tex, const Fdinfo& fdinfo, GLuint& memobj, int f);
 
-    CtxRes* ctx() {
-        GLXContext c = glXGetCurrentContext();
-        if (!c) return nullptr;
-        std::lock_guard<std::mutex> lk(ctx_m);
-        return &contexts[c];
-    }
-
-    void reinit_ctx() {
-        std::lock_guard<std::mutex> lk(ctx_m);
-        for (auto& [ctx, res] : contexts)
-            res.inited = false;
-    }
-
 private:
-    std::mutex ctx_m;
-    std::unordered_map<GLXContext, CtxRes> contexts;
     PFNGLCREATEMEMORYOBJECTSEXTPROC     p_glCreateMemoryObjectsEXT = nullptr;
     PFNGLDELETEMEMORYOBJECTSEXTPROC     p_glDeleteMemoryObjectsEXT = nullptr;
     PFNGLMEMORYOBJECTPARAMETERIVEXTPROC p_glMemoryObjectParameterivEXT = nullptr;
@@ -232,8 +209,7 @@ public:
     int current_slot = -1;
 
     OverlayGL(Display* xdpy_ = nullptr, std::shared_ptr<IPCClient> ipc_ = nullptr);
-    CtxRes* get_ctx();
-    void draw();
+    void draw(CtxRes* c);
 
 private:
     std::unique_ptr<GLX> glx;
@@ -274,16 +250,14 @@ private:
     int release_fence(IPCClient* ipc, int slot, int dmabuf_fd, bool write = false);
     bool import_dmabuf(dmabuf* buf, int fd, int opaque) {
         bool imported = false;
-        auto r = glx->ctx();
-        if (r) {
+        if (glXGetCurrentContext()) {
             if (fdinfo.opaque_size > 0)
                 imported = glx->import_opaque_fd(buf->tex, fdinfo, buf->memobj, opaque);
             else
                 imported = glx->import_dmabuf(fdinfo, buf->tex, buf->memobj, fd);
         }
 
-        r = egl->ctx();
-        if (r)
+        if (eglGetCurrentContext() != EGL_NO_CONTEXT)
             buf->egl_dpy = egl->import_dmabuf(fdinfo, buf->tex, buf->image, fd);
 
         if (buf->egl_dpy != EGL_NO_DISPLAY)

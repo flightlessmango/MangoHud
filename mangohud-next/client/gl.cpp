@@ -283,6 +283,14 @@ int64_t render_minor_for_uuid(const std::array<uint8_t, 16>& uuid)
     return -1;
 }
 
+std::shared_ptr<CtxRes> GLX::ctx() {
+    const auto context = glXGetCurrentContext();
+    if (!context)
+        return {};
+
+    return contexts.fetch_or_add(&CtxRes::glx_context, context);
+}
+
 int64_t EGL::renderer(EGLDisplay dpy) {
     if (dpy == EGL_NO_DISPLAY)
         dpy = eglGetCurrentDisplay();
@@ -469,51 +477,21 @@ OverlayGL::OverlayGL(Display* xdpy_, std::shared_ptr<IPCClient> ipc_) : xdpy(xdp
     ipc->start(4);
 }
 
-CtxRes* OverlayGL::get_ctx() {
-    {
-        auto r = glx->ctx();
-         if (r) {
-            if (r->inited)
-                return r;
-
-            program(r);
-            vao_vbo(r);
-            create_cache(r, w, h);
-            r->inited = true;
-            return r;
-        }
-    }
-
-    {
-        auto r = egl->ctx();
-        if (r) {
-            if (r->inited)
-                return r;
-
-            program(r);
-            vao_vbo(r);
-            create_cache(r, w, h);
-            r->inited = true;
-            return r;
-        }
-    }
-
-    return nullptr;
-}
-
-void OverlayGL::draw() {
-    if (!ipc->connected.load())
+void OverlayGL::draw(CtxRes* c) {
+    if (!ipc->connected.load() || !c)
         return;
 
     GLState s;
-    CtxRes* c = nullptr;
-    c = get_ctx();
+    if (!c->inited) {
+        program(c);
+        vao_vbo(c);
+        create_cache(c, w, h);
+        c->inited = true;
+    }
+
     uint64_t generation = ipc->import_generation.load(std::memory_order_acquire);
     bool do_import = generation != imported_generation;
     if (do_import) {
-        if (!c)
-            return;
-
         std::lock_guard lock(ipc->m);
         generation = ipc->import_generation.load(std::memory_order_acquire);
         if (generation != imported_generation) {
@@ -556,7 +534,7 @@ void OverlayGL::draw() {
             release_slot_to_server(ipc.get(), slot, fdinfo.dmabuf_buffer[slot].get());
     }
 
-    if (!inited)
+    if (!inited || c->dmabufs.empty())
         return;
 
     if (current_slot == -1)
@@ -572,9 +550,6 @@ void OverlayGL::draw() {
         // TODO: split GL release fencing from image transport.
         release_fence(ipc.get(), slot, fdinfo.dmabuf_buffer[slot].get());
     }
-
-    if (!c)
-        return;
 
     const int surfW = s.saved.viewport[2];
     const int surfH = s.saved.viewport[3];

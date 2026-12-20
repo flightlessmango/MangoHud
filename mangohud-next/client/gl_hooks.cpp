@@ -47,6 +47,7 @@ struct EGLDisplayInfo {
     EGLDisplay dpy = EGL_NO_DISPLAY;
     std::mutex m;
     std::pair<void*, EGLenum> native;
+    Collection<CtxRes> contexts;
 };
 
 static Collection<EGLDisplayInfo> egl_displays;
@@ -88,6 +89,15 @@ static wl_surface* get_wl_egl_surface(wl_egl_window* window, bool known_wayland)
 
 static std::shared_ptr<EGLDisplayInfo> get_egl_display(EGLDisplay dpy) {
     return egl_displays.fetch_or_add(&EGLDisplayInfo::dpy, dpy);
+}
+
+std::shared_ptr<CtxRes> EGL::ctx() {
+    const auto context = eglGetCurrentContext();
+    if (context == EGL_NO_CONTEXT)
+        return {};
+
+    auto display = get_egl_display(eglGetCurrentDisplay());
+    return display->contexts.fetch_or_add(&CtxRes::egl_context, context);
 }
 
 static void add_egl_display(EGLDisplay dpy, void* native_display, EGLenum platform = 0) {
@@ -178,7 +188,8 @@ static void mangohud(Display *dpy = nullptr, GLXDrawable drawable = 0) {
     if (!overlay) overlay = std::make_unique<OverlayGL>(dpy, ipc);
     if (dpy) overlay->xdpy = dpy;
     overlay->ipc->add_to_queue(os_time_get_nano());
-    overlay->draw();
+    auto ctx = dpy ? GLX::ctx() : EGL::ctx();
+    overlay->draw(ctx.get());
 }
 
 EXPORT_C_(EGLBoolean)eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
@@ -315,6 +326,16 @@ EXPORT_C_(EGLSurface) eglCreatePlatformWindowSurfaceEXT(EGLDisplay dpy, EGLConfi
     return surf;
 }
 
+EXPORT_C_(EGLBoolean) eglDestroyContext(EGLDisplay dpy, EGLContext context) {
+    static auto real = reinterpret_cast<decltype(&eglDestroyContext)>(real_dlsym(RTLD_NEXT, "eglDestroyContext"));
+    const auto result = real(dpy, context);
+    if (result && !IPCClient::should_disable()) {
+        if (auto display = egl_displays.fetch(&EGLDisplayInfo::dpy, dpy))
+            display->contexts.remove(&CtxRes::egl_context, context);
+    }
+    return result;
+}
+
 EXPORT_C_(EGLBoolean) eglDestroySurface(EGLDisplay dpy, EGLSurface surf) {
     static EGLBoolean (*real_eglDestroySurface)(EGLDisplay, EGLSurface) = nullptr;
     if (!real_eglDestroySurface)
@@ -337,6 +358,8 @@ EXPORT_C_(EGLBoolean) eglTerminate(EGLDisplay dpy) {
     if (IPCClient::should_disable())
         return real_eglTerminate(dpy);
 
+    if (auto display = egl_displays.fetch(&EGLDisplayInfo::dpy, dpy))
+        display->contexts.clear();
     reset_wayland();
 
     return real_eglTerminate(dpy);
@@ -449,6 +472,13 @@ EXPORT_C_(GLXWindow) glXCreateWindow(Display* dpy, GLXFBConfig config, Window wi
     return drawable;
 }
 
+EXPORT_C_(void) glXDestroyContext(Display* dpy, GLXContext context) {
+    static auto real = reinterpret_cast<decltype(&glXDestroyContext)>(real_dlsym(RTLD_NEXT, "glXDestroyContext"));
+    if (!IPCClient::should_disable())
+        GLX::contexts.remove(&CtxRes::glx_context, context);
+    real(dpy, context);
+}
+
 EXPORT_C_(void) glXDestroyWindow(Display* dpy, GLXWindow window) {
     static auto real = reinterpret_cast<decltype(&glXDestroyWindow)>(real_dlsym(RTLD_NEXT, "glXDestroyWindow"));
     if (!IPCClient::should_disable())
@@ -506,6 +536,7 @@ static const auto name_to_funcptr_map = std::array{
     ADD_HOOK(glXSwapBuffers),
     ADD_HOOK(glXCreateWindow),
     ADD_HOOK(glXDestroyWindow),
+    ADD_HOOK(glXDestroyContext),
     ADD_HOOK(glXGetProcAddress),
     ADD_HOOK(glXGetProcAddressARB),
     ADD_HOOK(glXSwapBuffersMscOML),
@@ -517,6 +548,7 @@ static const auto name_to_funcptr_map = std::array{
     ADD_HOOK(eglCreateWindowSurface),
     ADD_HOOK(eglCreatePlatformWindowSurface),
     ADD_HOOK(eglCreatePlatformWindowSurfaceEXT),
+    ADD_HOOK(eglDestroyContext),
     ADD_HOOK(eglDestroySurface),
     ADD_HOOK(eglTerminate),
     ADD_HOOK(wl_egl_window_create),

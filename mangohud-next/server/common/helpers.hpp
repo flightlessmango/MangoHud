@@ -221,6 +221,12 @@ public:
         });
     }
 
+    void clear() {
+        std::lock_guard lock(m);
+        vec.clear();
+        map.clear();
+    }
+
     void remove(int key) {
         std::lock_guard lock(m);
         if (storage == Storage::Vec) {
