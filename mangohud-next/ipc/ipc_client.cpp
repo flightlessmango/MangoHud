@@ -46,12 +46,17 @@ IPCClient::ClientInfo IPCClient::get_client_info() const {
 }
 
 void IPCClient::start(int image_count) {
+    if (started.load(std::memory_order_acquire))
+        return;
+
+    std::lock_guard lock(thread_mtx);
     if (thread.joinable())
         return;
 
     quit.store(false);
     buffer_size = image_count;
     thread = std::thread([this] { bus_thread(); });
+    started.store(true, std::memory_order_release);
 }
 
 int IPCClient::on_config(sd_bus_message* m, void* userdata, sd_bus_error*) {
@@ -358,8 +363,10 @@ void IPCClient::bus_thread() {
 }
 
 void IPCClient::stop() {
+    std::lock_guard lock(thread_mtx);
     quit.store(true);
     if (thread.joinable()) thread.join();
+    started.store(false, std::memory_order_release);
 }
 
 bool IPCClient::on_connect() {
@@ -381,7 +388,7 @@ bool IPCClient::on_connect() {
             "tsxiissbb",
             abi_hash,
             info.engineName.c_str(),
-            info.renderMinor,
+            render_minor.load(std::memory_order_relaxed),
             (buffer_size),
             raw_api,
             info.vulkanDriver.c_str(),

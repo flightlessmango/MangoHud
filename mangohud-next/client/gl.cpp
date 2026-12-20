@@ -9,7 +9,7 @@
 #include <cstdlib>
 #include <iterator>
 
-std::array<uint8_t, 16> GLX::device_uuid()
+static std::array<uint8_t, 16> device_uuid()
 {
     if (!glXGetCurrentContext())
         return {};
@@ -227,15 +227,11 @@ EGL::EGL() {
         eglGetProcAddress("eglCreateImageKHR"));
     p_glEGLImageTargetTexture2DOES = reinterpret_cast<PFNGLEGLIMAGETARGETTEXTURE2DOESPROC>(
         eglGetProcAddress("glEGLImageTargetTexture2DOES"));
-    p_eglQueryDeviceStringEXT = reinterpret_cast<PFNEGLQUERYDEVICESTRINGEXTPROC>(
-        eglGetProcAddress("eglQueryDeviceStringEXT"));
-    p_eglQueryDisplayAttribEXT = reinterpret_cast<PFNEGLQUERYDISPLAYATTRIBEXTPROC>(
-        eglGetProcAddress("eglQueryDisplayAttribEXT"));
     p_eglQueryDmaBufModifiersEXT = reinterpret_cast<PFNEGLQUERYDMABUFMODIFIERSEXTPROC>(
         eglGetProcAddress("eglQueryDmaBufModifiersEXT"));
 }
 
-int64_t render_minor_for_uuid(const std::array<uint8_t, 16>& uuid)
+static int64_t render_minor_for_uuid(const std::array<uint8_t, 16>& uuid)
 {
     if (uuid == std::array<uint8_t, 16>{})
         return -1;
@@ -283,36 +279,34 @@ int64_t render_minor_for_uuid(const std::array<uint8_t, 16>& uuid)
     return -1;
 }
 
-std::shared_ptr<CtxRes> GLX::ctx() {
+std::shared_ptr<CtxRes> GLX::ctx()
+{
     const auto context = glXGetCurrentContext();
     if (!context)
         return {};
 
-    return contexts.fetch_or_add(&CtxRes::glx_context, context);
+    auto res = contexts.fetch_or_add(&CtxRes::glx_context, context);
+    if (!res->render_minor)
+        res->render_minor = render_minor_for_uuid(device_uuid());
+    return res;
 }
 
 int64_t EGL::renderer(EGLDisplay dpy) {
-    if (dpy == EGL_NO_DISPLAY)
-        dpy = eglGetCurrentDisplay();
-    if (dpy == EGL_NO_DISPLAY)
+    static const auto query_display = reinterpret_cast<PFNEGLQUERYDISPLAYATTRIBEXTPROC>(
+        eglGetProcAddress("eglQueryDisplayAttribEXT"));
+    static const auto query_string = reinterpret_cast<PFNEGLQUERYDEVICESTRINGEXTPROC>(
+        eglGetProcAddress("eglQueryDeviceStringEXT"));
+    if (!query_display || !query_string)
         return -1;
-
-    if (!p_eglQueryDisplayAttribEXT || !p_eglQueryDeviceStringEXT)
-        return -1;
-
-    if (!eglInitialize(dpy, NULL, NULL)) {
-        printf("eglInitialize failed, err=0x%04x\n", eglGetError());
-        return -1;
-    }
 
     EGLAttrib dev_attrib = 0;
-    if (!p_eglQueryDisplayAttribEXT(dpy, EGL_DEVICE_EXT, &dev_attrib)) {
+    if (!query_display(dpy, EGL_DEVICE_EXT, &dev_attrib)) {
         printf("eglQueryDisplayAttribEXT(EGL_DEVICE_EXT) failed, err=0x%04x\n", eglGetError());
         return -1;
     }
 
     EGLDeviceEXT dev = (EGLDeviceEXT)dev_attrib;
-    const char *render = p_eglQueryDeviceStringEXT(dev, EGL_DRM_RENDER_NODE_FILE_EXT);
+    const char *render = query_string(dev, EGL_DRM_RENDER_NODE_FILE_EXT);
     if (!render)
         return -1;
 
@@ -453,24 +447,13 @@ bool EGL::display_supports_modifier(EGLDisplay dpy, uint32_t fourcc, uint64_t mo
     return false;
 }
 
-OverlayGL::OverlayGL(Display* xdpy_, std::shared_ptr<IPCClient> ipc_) : xdpy(xdpy_), ipc(ipc_) {
+OverlayGL::OverlayGL(std::shared_ptr<IPCClient> ipc_) : ipc(std::move(ipc_)) {
     SPDLOG_DEBUG("OpenGL overlay init");
     glx = std::make_unique<GLX>();
     egl = std::make_unique<EGL>();
 
-    int64_t renderer = -1;
-    if (!xdpy)
-        renderer = egl->renderer();
-
-    if (renderer >= 0)
-        SPDLOG_DEBUG("OpenGL renderer: renderD{} (egl)", renderer);
-    else
-        SPDLOG_DEBUG("OpenGL renderer: unknown");
-
     if (!ipc->waylandSurface) {
         auto info = ipc->get_client_info();
-        if (!xdpy)
-            info.renderMinor = renderer;
         info.engineName = pEngineName;
         ipc->set_client_info(std::move(info));
     }

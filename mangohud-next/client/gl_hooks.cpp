@@ -10,6 +10,7 @@
 #include <cstring>
 #include <cstdio>
 #include <mutex>
+#include <optional>
 #include <utility>
 #include "elfhacks.h"
 #include "real_dlsym.h"
@@ -48,6 +49,14 @@ struct EGLDisplayInfo {
     std::mutex m;
     std::pair<void*, EGLenum> native;
     Collection<CtxRes> contexts;
+    std::optional<int64_t> render_minor;
+
+    int64_t renderer() {
+        std::lock_guard lock(m);
+        if (!render_minor)
+            render_minor = EGL::renderer(dpy);
+        return *render_minor;
+    }
 };
 
 static Collection<EGLDisplayInfo> egl_displays;
@@ -116,6 +125,12 @@ static void reset_wayland() {
     wayland.reset();
 }
 
+static void update_egl_renderer(const std::shared_ptr<EGLDisplayInfo>& display) {
+    if (!ipc)
+        ipc = std::make_shared<IPCClient>(Backend::EGL);
+    ipc->render_minor.store(display->renderer(), std::memory_order_relaxed);
+}
+
 static void register_egl_surface(EGLDisplay dpy, EGLSurface surf, void* native_window, bool platform_window = false) {
     if (surf == EGL_NO_SURFACE || !native_window)
         return;
@@ -137,11 +152,9 @@ static void register_egl_surface(EGLDisplay dpy, EGLSurface surf, void* native_w
     if (!wl_surface || !wl_dpy)
         return;
 
-    if (!ipc) ipc = std::make_shared<IPCClient>(Backend::EGL);
+    update_egl_renderer(display);
     if (!wayland) {
-        EGL egl;
         auto info = ipc->get_client_info();
-        info.renderMinor = egl.renderer(dpy);
         info.engineName = "OpenGL";
         ipc->set_client_info(std::move(info));
         wayland = std::make_unique<Wayland>(ipc);
@@ -150,28 +163,18 @@ static void register_egl_surface(EGLDisplay dpy, EGLSurface surf, void* native_w
     ipc->start(4);
 }
 
-static bool present_wayland(EGLSurface surf) {
-    if (!wayland || ipc->inject_output())
-        return false;
-
-    ipc->set_hdr_status(wayland_color_tracker.status(wayland->native_surface(surf)));
-
-    ipc->add_to_queue(os_time_get_nano());
-    return wayland->ensure_overlay(surf);
-}
-
 static void mangohud(Display *dpy = nullptr, GLXDrawable drawable = 0) {
     auto api = dpy ? Backend::GLX : Backend::EGL;
-    if (!ipc) {
+    if (!ipc)
         ipc = std::make_shared<IPCClient>(api);
-        if (api == Backend::GLX) {
-            auto info = ipc->get_client_info();
-            info.renderMinor = render_minor_for_uuid(GLX::device_uuid());
-            ipc->set_client_info(std::move(info));
-        }
+    std::shared_ptr<CtxRes> ctx;
+    if (dpy) {
+        if (glXGetCurrentDisplay() == dpy && glXGetCurrentDrawable() == drawable)
+            ctx = GLX::ctx();
+        if (ctx)
+            ipc->render_minor.store(*ctx->render_minor, std::memory_order_relaxed);
+        ipc->hdr_status.store(HDR::State::Unknown);
     }
-    if (dpy)
-        ipc->set_hdr_status(HDR::State::Unknown);
     if (dpy && drawable) {
         if (!x11) x11 = std::make_unique<X11>(ipc);
         auto wrapped = glx_windows.fetch(&GLXWindowInfo::key, std::pair{dpy, drawable});
@@ -185,11 +188,22 @@ static void mangohud(Display *dpy = nullptr, GLXDrawable drawable = 0) {
         ipc->add_to_queue(os_time_get_nano());
         return;
     }
-    if (!overlay) overlay = std::make_unique<OverlayGL>(dpy, ipc);
-    if (dpy) overlay->xdpy = dpy;
+    if (!overlay) overlay = std::make_unique<OverlayGL>(ipc);
     overlay->ipc->add_to_queue(os_time_get_nano());
-    auto ctx = dpy ? GLX::ctx() : EGL::ctx();
+    if (!dpy)
+        ctx = EGL::ctx();
     overlay->draw(ctx.get());
+}
+
+static void present_egl(EGLDisplay dpy, EGLSurface surf) {
+    update_egl_renderer(get_egl_display(dpy));
+    if (wayland && !ipc->inject_output()) {
+        ipc->hdr_status.store(wayland_color_tracker.status(wayland->native_surface(surf)));
+        ipc->add_to_queue(os_time_get_nano());
+        if (wayland->ensure_overlay(surf))
+            return;
+    }
+    mangohud();
 }
 
 EXPORT_C_(EGLBoolean)eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
@@ -201,8 +215,7 @@ EXPORT_C_(EGLBoolean)eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
         return real_eglSwapBuffers(dpy, surf);
 
     if (dpy != EGL_NO_DISPLAY && surf != EGL_NO_SURFACE)
-        if (!present_wayland(surf))
-            mangohud();
+        present_egl(dpy, surf);
 
     if (dpy != EGL_NO_DISPLAY && surf != EGL_NO_SURFACE)
         limit_fps();
@@ -358,8 +371,11 @@ EXPORT_C_(EGLBoolean) eglTerminate(EGLDisplay dpy) {
     if (IPCClient::should_disable())
         return real_eglTerminate(dpy);
 
-    if (auto display = egl_displays.fetch(&EGLDisplayInfo::dpy, dpy))
+    if (auto display = egl_displays.fetch(&EGLDisplayInfo::dpy, dpy)) {
         display->contexts.clear();
+        std::lock_guard lock(display->m);
+        display->render_minor.reset();
+    }
     reset_wayland();
 
     return real_eglTerminate(dpy);
@@ -424,8 +440,7 @@ EXPORT_C_(EGLBoolean) eglSwapBuffersWithDamageKHR(EGLDisplay dpy, EGLSurface sur
 
     if (dpy != EGL_NO_DISPLAY && surf != EGL_NO_SURFACE)
         if (eglGetCurrentContext() != EGL_NO_CONTEXT)
-            if (!present_wayland(surf))
-                mangohud();
+            present_egl(dpy, surf);
 
     if (dpy != EGL_NO_DISPLAY && surf != EGL_NO_SURFACE && eglGetCurrentContext() != EGL_NO_CONTEXT)
         limit_fps();
@@ -449,8 +464,7 @@ EXPORT_C_(EGLBoolean) eglSwapBuffersWithDamageEXT(EGLDisplay dpy, EGLSurface sur
 
     if (dpy != EGL_NO_DISPLAY && surf != EGL_NO_SURFACE)
         if (eglGetCurrentContext() != EGL_NO_CONTEXT)
-            if (!present_wayland(surf))
-                mangohud();
+            present_egl(dpy, surf);
 
     if (dpy != EGL_NO_DISPLAY && surf != EGL_NO_SURFACE && eglGetCurrentContext() != EGL_NO_CONTEXT)
         limit_fps();

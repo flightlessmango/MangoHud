@@ -10,6 +10,7 @@
 #include <array>
 #include <cstdio>
 #include <cstring>
+#include <optional>
 #include <sys/stat.h>
 #include <thread>
 #include "../ipc/ipc_client.h"
@@ -60,6 +61,7 @@ struct dmabuf {
 struct CtxRes {
     GLXContext glx_context = nullptr;
     EGLContext egl_context = EGL_NO_CONTEXT;
+    std::optional<int64_t> render_minor;
     GLuint prog = 0;
     GLuint vao = 0;
     GLuint vbo = 0;
@@ -156,13 +158,11 @@ struct GLState {
     }
 };
 
-int64_t render_minor_for_uuid(const std::array<uint8_t, 16>& uuid);
-
 class EGL {
 public:
     EGL();
 
-    int64_t renderer(EGLDisplay dpy = EGL_NO_DISPLAY);
+    static int64_t renderer(EGLDisplay dpy);
     EGLDisplay import_dmabuf(const Fdinfo& fdinfo, GLuint& tex, EGLImageKHR& image, int f);
 
     static std::shared_ptr<CtxRes> ctx();
@@ -170,8 +170,6 @@ public:
 private:
     PFNGLEGLIMAGETARGETTEXTURE2DOESPROC p_glEGLImageTargetTexture2DOES  = nullptr;
     PFNEGLCREATEIMAGEKHRPROC            p_eglCreateImageKHR             = nullptr;
-    PFNEGLQUERYDISPLAYATTRIBEXTPROC     p_eglQueryDisplayAttribEXT      = nullptr;
-    PFNEGLQUERYDEVICESTRINGEXTPROC      p_eglQueryDeviceStringEXT       = nullptr;
     PFNEGLQUERYDMABUFMODIFIERSEXTPROC   p_eglQueryDmaBufModifiersEXT    = nullptr;
 
     bool display_supports_modifier(EGLDisplay dpy, uint32_t fourcc, uint64_t modifier);
@@ -180,7 +178,6 @@ private:
 class GLX {
 public:
     GLX();
-    static std::array<uint8_t, 16> device_uuid();
     static std::shared_ptr<CtxRes> ctx();
     static inline Collection<CtxRes> contexts;
 
@@ -204,11 +201,10 @@ private:
 
 class OverlayGL {
 public:
-    Display* xdpy;
     std::shared_ptr<IPCClient> ipc;
     int current_slot = -1;
 
-    OverlayGL(Display* xdpy_ = nullptr, std::shared_ptr<IPCClient> ipc_ = nullptr);
+    explicit OverlayGL(std::shared_ptr<IPCClient> ipc);
     void draw(CtxRes* c);
 
 private:

@@ -312,42 +312,34 @@ public:
         auto info = layer->ipc->get_client_info();
         info.engineName = pendingEngineName;
 
-        if (info.renderMinor < 0 || info.vulkanDriver.empty()) {
-            VkPhysicalDeviceDrmPropertiesEXT drm_props{};
-            drm_props.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRM_PROPERTIES_EXT;
+        VkPhysicalDeviceDrmPropertiesEXT drm_props{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRM_PROPERTIES_EXT};
+        VkPhysicalDeviceDriverProperties driver_props{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
+        drm_props.pNext = &driver_props;
 
-            VkPhysicalDeviceDriverProperties driver_props{};
-            driver_props.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES;
-            drm_props.pNext = &driver_props;
+        VkPhysicalDeviceProperties2 props{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+        props.pNext = &drm_props;
+        const auto* instance = pDispatch.pPhysicalDeviceDispatch->pInstanceDispatch;
+        if (auto get_properties = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties2>(
+                instance->GetInstanceProcAddr(instance->Instance, "vkGetPhysicalDeviceProperties2")))
+            get_properties(pDispatch.PhysicalDevice, &props);
+        else if (auto get_properties_khr = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties2KHR>(
+                     instance->GetInstanceProcAddr(instance->Instance, "vkGetPhysicalDeviceProperties2KHR")))
+            get_properties_khr(pDispatch.PhysicalDevice, &props);
 
-            VkPhysicalDeviceProperties2KHR props2{};
-            props2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
-            props2.pNext = &drm_props;
-
-            auto fpGetPhysicalDeviceProperties2KHR =
-                reinterpret_cast<PFN_vkGetPhysicalDeviceProperties2KHR>(
-                    pDispatch.pPhysicalDeviceDispatch->pInstanceDispatch->GetInstanceProcAddr(
-                    pDispatch.pPhysicalDeviceDispatch->pInstanceDispatch->Instance, "vkGetPhysicalDeviceProperties2KHR"));
-
-            fpGetPhysicalDeviceProperties2KHR(pDispatch.PhysicalDevice, &props2);
-            if (drm_props.hasRender)
-                info.renderMinor = drm_props.renderMinor;
-            if (driver_props.driverInfo[0] != '\0')
-                info.vulkanDriver = driver_props.driverInfo;
-        }
+        const int64_t render_minor = drm_props.hasRender ? drm_props.renderMinor : -1;
+        if (driver_props.driverInfo[0] != '\0')
+            info.vulkanDriver = driver_props.driverInfo;
         layer->ipc->set_client_info(std::move(info));
 
         layer->init_overlay_resources(pCreateInfo, &pDispatch, count);
-        r = layer->create_swapchain_data(pSwapchain, pCreateInfo, &pDispatch);
+        r = layer->create_swapchain_data(pSwapchain, pCreateInfo, &pDispatch, render_minor);
         if (r != VK_SUCCESS)
             return r;
 #ifdef VK_EXT_present_timing
         auto sc = layer->get_swapchain_data(*pSwapchain);
         layer->timing.init_swapchain(&pDispatch, device, *pSwapchain, sc, timing_config);
 #endif
-        layer->ipc->start(count);
         layer->ipc->send_resolution(pCreateInfo->imageExtent.width, pCreateInfo->imageExtent.height);
-        layer->ipc->set_hdr_status(surface_hdr_status(pCreateInfo->imageColorSpace, pCreateInfo->surface));
 
         layer->g_vkSetDebugUtilsObjectNameEXT =
         reinterpret_cast<PFN_vkSetDebugUtilsObjectNameEXT>(
@@ -387,8 +379,11 @@ public:
     {
         auto sc = layer && pPresentInfo->swapchainCount > 0
             ? layer->get_swapchain_data(pPresentInfo->pSwapchains[0]) : nullptr;
-        if (sc)
-            layer->ipc->set_hdr_status(surface_hdr_status(sc->colorspace, sc->vk_surface));
+        if (sc) {
+            layer->ipc->render_minor.store(sc->render_minor, std::memory_order_relaxed);
+            layer->ipc->hdr_status.store(surface_hdr_status(sc->colorspace, sc->vk_surface));
+            layer->ipc->start(static_cast<int>(sc->images.size()));
+        }
         bool feedback = false;
 #ifdef VK_EXT_present_timing
         feedback = PresentationTiming::check_present(sc, pPresentInfo);
