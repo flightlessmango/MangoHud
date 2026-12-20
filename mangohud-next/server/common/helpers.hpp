@@ -232,24 +232,15 @@ public:
 
     template <typename Member, typename Value>
     std::shared_ptr<T> fetch(Member T::*member, const Value& value) {
-        std::shared_ptr<T> result = nullptr;
+        return fetch_impl(member, value);
+    }
 
-        std::shared_lock lock(m);
-        if (storage == Storage::Map) {
-            SPDLOG_ERROR("Collection: storage type is already map, cannot fetch value without key");
-            return result;
-        }
+    template <typename Member, typename Value>
+    std::shared_ptr<T> fetch_or_add(Member T::*member, const Value& value) {
+        if (auto item = fetch(member, value))
+            return item;
 
-        for (const auto& item : vec)
-            if ((*item).*member == value) {
-                if (result) {
-                    SPDLOG_ERROR("Collection: multiple items found with the same member value");
-                    return nullptr;
-                }
-                result = item;
-            }
-
-        return result;
+        return fetch_impl<true>(member, value);
     }
 
     template <typename Member, typename Value>
@@ -283,6 +274,39 @@ public:
     }
 
 private:
+    template <bool Add = false, typename Member, typename Value>
+    std::shared_ptr<T> fetch_impl(Member T::*member, const Value& value) {
+        using Lock = std::conditional_t<Add,
+            std::unique_lock<std::shared_mutex>,
+            std::shared_lock<std::shared_mutex>>;
+        Lock lock(m);
+        std::shared_ptr<T> result = nullptr;
+
+        if (storage == Storage::Map) {
+            SPDLOG_ERROR("Collection: storage type is already map, cannot fetch value without key");
+            return result;
+        }
+
+        for (const auto& item : vec)
+            if ((*item).*member == value) {
+                if (result) {
+                    SPDLOG_ERROR("Collection: multiple items found with the same member value");
+                    return nullptr;
+                }
+                result = item;
+            }
+
+        if constexpr (Add) {
+            if (!result) {
+                result = std::make_shared<T>();
+                (*result).*member = value;
+                vec.push_back(result);
+                storage = Storage::Vec;
+            }
+        }
+        return result;
+    }
+
     std::shared_mutex m;
     std::vector<std::shared_ptr<T>> vec;
     std::unordered_map<int, std::shared_ptr<T>> map;
