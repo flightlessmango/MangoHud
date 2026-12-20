@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <mutex>
 #include <unordered_map>
+#include <utility>
 #include "elfhacks.h"
 #include "real_dlsym.h"
 #include "gl.h"
@@ -22,13 +23,20 @@
 #include "x11.h"
 #include "frame_limiter.h"
 #include "wayland_color.h"
+#include "../server/common/helpers.hpp"
 
 std::unique_ptr<OverlayGL> overlay;
 std::shared_ptr<IPCClient> ipc;
 static std::unique_ptr<Wayland> wayland;
 static std::unique_ptr<X11> x11;
-static std::mutex glx_windows_m;
-static std::unordered_map<Display*, std::unordered_map<GLXWindow, Window>> glx_windows;
+
+struct GLXWindowInfo {
+    std::pair<Display*, GLXWindow> key;
+    Window window;
+};
+
+static Collection<GLXWindowInfo> glx_windows;
+
 std::mutex wl_egl_windows_m;
 std::unordered_map<wl_egl_window*, wl_surface*> wl_egl_windows;
 std::mutex egl_displays_m;
@@ -158,17 +166,8 @@ static void mangohud(Display *dpy = nullptr, GLXDrawable drawable = 0) {
         ipc->set_hdr_status(HDR::State::Unknown);
     if (dpy && drawable) {
         if (!x11) x11 = std::make_unique<X11>(ipc);
-        Window window = drawable;
-        {
-            std::lock_guard lock(glx_windows_m);
-            auto display = glx_windows.find(dpy);
-            if (display != glx_windows.end()) {
-                auto wrapped = display->second.find(drawable);
-                if (wrapped != display->second.end())
-                    window = wrapped->second;
-            }
-        }
-        x11->set_window(window, DisplayString(dpy));
+        auto wrapped = glx_windows.fetch(&GLXWindowInfo::key, std::pair{dpy, drawable});
+        x11->set_window(wrapped ? wrapped->window : drawable, DisplayString(dpy));
     }
     if (ipc->layer_output()) {
         auto info = ipc->get_client_info();
@@ -449,26 +448,17 @@ EXPORT_C_(GLXWindow) glXCreateWindow(Display* dpy, GLXFBConfig config, Window wi
         return real(dpy, config, window, attribs);
     auto drawable = real(dpy, config, window, attribs);
     if (drawable) {
-        std::lock_guard lock(glx_windows_m);
-        glx_windows[dpy][drawable] = window;
+        auto key = std::pair{dpy, drawable};
+        glx_windows.remove(&GLXWindowInfo::key, key);
+        glx_windows.add(GLXWindowInfo{key, window});
     }
     return drawable;
 }
 
 EXPORT_C_(void) glXDestroyWindow(Display* dpy, GLXWindow window) {
     static auto real = reinterpret_cast<decltype(&glXDestroyWindow)>(real_dlsym(RTLD_NEXT, "glXDestroyWindow"));
-    if (IPCClient::should_disable())
-        return real(dpy, window);
-
-    {
-        std::lock_guard lock(glx_windows_m);
-        auto display = glx_windows.find(dpy);
-        if (display != glx_windows.end()) {
-            display->second.erase(window);
-            if (display->second.empty())
-                glx_windows.erase(display);
-        }
-    }
+    if (!IPCClient::should_disable())
+        glx_windows.remove(&GLXWindowInfo::key, std::pair{dpy, window});
     real(dpy, window);
 }
 
