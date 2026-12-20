@@ -473,34 +473,43 @@ void OverlayGL::draw(CtxRes* c) {
     }
 
     uint64_t generation = ipc->import_generation.load(std::memory_order_acquire);
-    bool do_import = generation != imported_generation;
-    if (do_import) {
+    if (generation != imported_generation && generation != fdinfo.generation) {
         std::lock_guard lock(ipc->m);
         generation = ipc->import_generation.load(std::memory_order_acquire);
-        if (generation != imported_generation) {
+        if (generation != imported_generation && generation != fdinfo.generation) {
             fdinfo = std::move(ipc->fdinfo);
             ipc->fdinfo = {};
-        } else {
-            do_import = false;
         }
     }
 
+    if (fdinfo.opaque_size && (c->render_minor < 0 || c->render_minor != fdinfo.render_minor))
+        return;
+
+    const bool do_import = generation != imported_generation;
     if (do_import) {
         current_slot = -1;
 
         if (fdinfo.dmabuf_buffer.empty()) {
             ipc->clear_frames();
             c->dmabufs.clear();
+            c->buffer_generation = 0;
             inited = false;
             imported_generation = generation;
             return;
         }
+    }
 
+    if (do_import || (inited && c->buffer_generation != generation)) {
         c->dmabufs.clear();
+        c->buffer_generation = 0;
         for (size_t i = 0; i < fdinfo.dmabuf_buffer.size(); i++) {
             auto buf = std::make_unique<dmabuf>();
             if (!import_dmabuf(buf.get(), fdinfo.dmabuf_buffer[i], fdinfo.opaque_buffer[i])) {
                 c->dmabufs.clear();
+                if (!do_import) {
+                    c->buffer_generation = generation;
+                    return;
+                }
                 fdinfo = {};
                 inited = false;
                 ipc->clear_frames();
@@ -509,12 +518,15 @@ void OverlayGL::draw(CtxRes* c) {
             }
             c->dmabufs.push_back(std::move(buf));
         }
-        ipc->clear_frames();
-        imported_generation = generation;
-        inited = true;
+        c->buffer_generation = generation;
+        if (do_import) {
+            ipc->clear_frames();
+            imported_generation = generation;
+            inited = true;
 
-        for (int slot = 0; slot < std::ssize(fdinfo.dmabuf_buffer); slot++)
-            release_slot_to_server(ipc.get(), slot, fdinfo.dmabuf_buffer[slot].get());
+            for (int slot = 0; slot < std::ssize(fdinfo.dmabuf_buffer); slot++)
+                release_slot_to_server(ipc.get(), slot, fdinfo.dmabuf_buffer[slot].get());
+        }
     }
 
     if (!inited || c->dmabufs.empty())

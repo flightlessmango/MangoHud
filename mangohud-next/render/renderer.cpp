@@ -259,7 +259,8 @@ void Renderer::send_dmabuf()
     if (!client || !resources)
         return;
 
-    client->send_dmabuf(resources->buffers, w, h, resources->method, resources->generation);
+    const auto minor = resources->vk ? resources->vk->renderer : resources->egl->renderer;
+    client->send_dmabuf(resources->buffers, w, h, resources->method, resources->generation, minor);
 }
 
 void Renderer::run()

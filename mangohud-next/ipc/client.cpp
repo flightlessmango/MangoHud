@@ -281,14 +281,14 @@ int Client::resolution(sd_bus_message* m, void* userdata, sd_bus_error*) {
 }
 
 void Client::send_dmabuf(const std::vector<BufferSet>& buffers, uint32_t width, uint32_t height,
-                         ExportMethod method, uint64_t generation)
+                         ExportMethod method, uint64_t generation, int64_t render_minor)
 {
     if (output_mode == OutputMode::Layer) {
         send_dmabuf_wayland(buffers, width, height, method);
         return;
     }
 
-    send_dmabuf_ipc(buffers, width, height, method, generation);
+    send_dmabuf_ipc(buffers, width, height, method, generation, render_minor);
 }
 
 void Client::send_dmabuf_wayland(const std::vector<BufferSet>& buffers, uint32_t width, uint32_t height,
@@ -308,7 +308,7 @@ void Client::send_dmabuf_wayland(const std::vector<BufferSet>& buffers, uint32_t
 }
 
 void Client::send_dmabuf_ipc(const std::vector<BufferSet>& buffers, uint32_t width, uint32_t height,
-                             ExportMethod method, uint64_t generation)
+                             ExportMethod method, uint64_t generation, int64_t render_minor)
 {
     if (buffers.empty()) {
         SPDLOG_ERROR("renderer: failed to export buffers, no buffers available");
@@ -350,8 +350,8 @@ void Client::send_dmabuf_ipc(const std::vector<BufferSet>& buffers, uint32_t wid
     if (!self)
         return;
 
-    post([self, generation, modifier, offset, stride, fourcc, plane_size, opaque_size,
-          opaque_offset, resolution, fds = std::move(fds)]() {
+    post([self, generation, render_minor, modifier, offset, stride, fourcc, plane_size,
+          opaque_size, opaque_offset, resolution, fds = std::move(fds)]() {
         SPDLOG_DEBUG("sending dmabuf");
         sd_bus_message* msg = nullptr;
         int ret = sd_bus_message_new_signal(self->bus, &msg, kObjPath, kIface, "dmabuf");
@@ -363,8 +363,9 @@ void Client::send_dmabuf_ipc(const std::vector<BufferSet>& buffers, uint32_t wid
 
         ret = sd_bus_message_append(
             msg,
-            "ttuuutttuu",
+            "txtuuutttuu",
             generation,
+            render_minor,
             modifier,
             offset,
             stride,

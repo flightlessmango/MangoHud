@@ -108,8 +108,9 @@ int IPCClient::on_dmabuf(sd_bus_message* m, void* userdata, sd_bus_error*) {
 
     int r = sd_bus_message_read(
         m,
-        "ttuuutttuu",
+        "txtuuutttuu",
         &fdinfo.generation,
+        &fdinfo.render_minor,
         &fdinfo.modifier,
         &fdinfo.dmabuf_offset,
         &fdinfo.stride,

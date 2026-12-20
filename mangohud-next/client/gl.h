@@ -76,6 +76,7 @@ struct CtxRes {
     GLint uSwapRBLoc = -1;
 
     std::vector<std::unique_ptr<dmabuf>> dmabufs;
+    uint64_t buffer_generation = 0;
 
     bool inited = false;
 };

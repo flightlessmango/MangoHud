@@ -25,6 +25,7 @@ class Layer;
 
 struct Fdinfo {
     uint64_t generation = 0;
+    int64_t render_minor = -1;
     uint64_t modifier = 0;
     uint32_t dmabuf_offset = 0;
     uint32_t stride = 0;
