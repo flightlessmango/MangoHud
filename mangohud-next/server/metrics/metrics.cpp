@@ -275,7 +275,7 @@ void Metrics::update_client() {
 }
 
 std::string Metrics::system_json_snapshot() {
-    std::lock_guard lock(m);
+    std::shared_lock lock(m);
 
     std::vector<std::string> groups;
     groups.reserve(metrics.size());
@@ -312,7 +312,7 @@ std::string Metrics::system_json_snapshot() {
 }
 
 std::string Metrics::clients_json_snapshot() {
-    std::lock_guard lock(m);
+    std::shared_lock lock(m);
 
     std::vector<const MetricTable::value_type*> client_entries;
     client_entries.reserve(client_metrics.size());
@@ -353,59 +353,54 @@ std::string Metrics::clients_json_snapshot() {
     return out;
 }
 
-Metric Metrics::get(const char* a, const char* b, const pid_t pid = 0)
+Metric Metrics::get(const MetricRef& ref, const Client& client)
 {
-    Metric null_out;
-    if (!a || !b) {
-        SPDLOG_ERROR("Metric query with null key a={} b={}", (const void*)a, (const void*)b);
-        return null_out;
-    }
+    auto group = ref.a == "GPU_ACTIVE" ? client.active_gpu() : ref.a;
 
-    if (std::strcmp(a, "GLOBAL") == 0) {
-        if (const char* command = Exec::value_command(to_uppercase(b))) {
+    if (group == "GLOBAL") {
+        if (const char* command = Exec::value_command(to_uppercase(ref.b))) {
             std::string resolved_command = command;
-            replace_all(resolved_command, "{pid}", std::to_string(pid));
+            replace_all(resolved_command, "{pid}", std::to_string(client.pid));
 
             auto [valid, text] = exec.get(resolved_command);
             if (valid)
                 return {std::move(text)};
 
-            return null_out;
+            return {};
         }
     }
 
     size_t gpu_index = 0;
-    if (std::strcmp(b, "NAME") != 0 && parse_gpu_index(a, gpu_index)) {
+    if (ref.b != "NAME" && parse_gpu_index(group.c_str(), gpu_index)) {
         auto available_gpus = gpus.available();
         if (gpu_index < available_gpus.size())
             available_gpus[gpu_index]->request_polling();
     }
 
-    std::lock_guard<std::mutex> lock(m);
+    std::shared_lock lock(m);
 
-    if (auto client = client_gpu_metrics.find(pid); client != client_gpu_metrics.end()) {
-        if (auto group = client->second.find(a); group != client->second.end()) {
-            if (auto metric = group->second.find(b); metric != group->second.end())
+    if (auto process = client_gpu_metrics.find(client.pid); process != client_gpu_metrics.end()) {
+        if (auto gpu = process->second.find(group); gpu != process->second.end()) {
+            if (auto metric = gpu->second.find(ref.b); metric != gpu->second.end())
                 return metric->second;
         }
     }
 
     const auto* outer = &metrics;
-    std::string str = std::to_string(pid);
-    if (std::strcmp(a, "GLOBAL") == 0 && pid > 0) {
-        a = str.c_str();
+    if (group == "GLOBAL" && client.pid > 0) {
+        group = std::to_string(client.pid);
         outer = &client_metrics;
     }
 
-    if (auto itA = outer->find(a); itA != outer->end()) {
+    if (auto itA = outer->find(group); itA != outer->end()) {
         auto& inner = itA->second;
-        if (auto itB = inner.find(b); itB != inner.end())
+        if (auto itB = inner.find(ref.b); itB != inner.end())
             return itB->second;
     }
 
     // TODO Add ram temp
-    // SPDLOG_ERROR("Metric does not exist {} {}", a, b);
-    return null_out;
+    // SPDLOG_ERROR("Metric does not exist {} {}", group, ref.b);
+    return {};
 }
 
 void Metrics::populate_tables(const std::vector<std::shared_ptr<Client>>& clients)
@@ -438,7 +433,7 @@ void Metrics::populate_tables(const std::vector<std::shared_ptr<Client>>& client
             HudWindow out_window;
             out_window.background = window.background;
             out_window.position = window.position;
-            assign_values(&window.table, client->pid, &out_window.table);
+            assign_values(&window.table, *client, &out_window.table);
             out.windows.push_back(std::move(out_window));
         }
 
@@ -446,7 +441,7 @@ void Metrics::populate_tables(const std::vector<std::shared_ptr<Client>>& client
     }
 }
 
-void Metrics::assign_values(hudTable* t, pid_t pid, hudTable* render_table) {
+void Metrics::assign_values(hudTable* t, const Client& client, hudTable* render_table) {
     render_table->rows.clear();
     render_table->font = t->font;
     render_table->cols = t->cols;
@@ -482,7 +477,7 @@ void Metrics::assign_values(hudTable* t, pid_t pid, hudTable* render_table) {
             if (const auto* fc = std::get_if<FormatCell>(&c)) {
                 std::vector<Metric> values;
                 for (const auto& ref : fc->values)
-                    values.push_back(get(ref.a.c_str(), ref.b.c_str(), pid));
+                    values.push_back(get(ref, client));
                 out = format_metrics(*fc, values);
                 out.vec = color.get(fc->color);
                 truncate_text(out.text, out.style.truncate);
@@ -496,7 +491,7 @@ void Metrics::assign_values(hudTable* t, pid_t pid, hudTable* render_table) {
                 out.style = vc.style;
                 float value = 0;
                 int i_value = 0;
-                Metric metric = get(vc.ref.a.c_str(), vc.ref.b.c_str(), pid);
+                Metric metric = get(vc.ref, client);
                 if (!metric.val) {
                     if (vc.unit_override)
                         out.unit = vc.unit;
@@ -546,7 +541,7 @@ void Metrics::assign_values(hudTable* t, pid_t pid, hudTable* render_table) {
                 auto& gc = std::get<GraphCell>(c);
                 std::vector<float> data;
                 out.style = gc.style;
-                Metric metric = get(gc.ref.a.c_str(), gc.ref.b.c_str(), pid);
+                Metric metric = get(gc.ref, client);
                 if (metric.val && std::holds_alternative<std::vector<float>>(*metric.val))
                     out.data = std::get<std::vector<float>>(*metric.val);
 
@@ -558,7 +553,7 @@ void Metrics::assign_values(hudTable* t, pid_t pid, hudTable* render_table) {
                 auto& pc = std::get<ProgressCell>(c);
 
                 auto metric_float = [&](const MetricRef& ref, float fallback, std::string* unit = nullptr) -> float {
-                    Metric metric = get(ref.a.c_str(), ref.b.c_str(), pid);
+                    Metric metric = get(ref, client);
                     if (!metric.val)
                         return fallback;
 
@@ -648,7 +643,7 @@ void Metrics::assign_values(hudTable* t, pid_t pid, hudTable* render_table) {
                 TableCell out_table;
                 out_table.table = std::make_shared<hudTable>();
                 out_table.style = tc.style;
-                assign_values(tc.table.get(), pid, out_table.table.get());
+                assign_values(tc.table.get(), client, out_table.table.get());
                 parsed_row.push_back(Cell{std::move(out_table)});
                 continue;
             }

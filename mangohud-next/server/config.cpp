@@ -166,9 +166,15 @@ static MetricRef parse_value(const YAML::Node& v) {
         if (v.size() == 2)
             return { v[0].as<std::string>(), v[1].as<std::string>() };
 
-        if (v.size() == 3)
-            return { v[0].as<std::string>() + std::to_string(v[1].as<int>()),
-                     v[2].as<std::string>() };
+        if (v.size() == 3) {
+            const auto group = v[0].as<std::string>();
+            if (group == "GPU" && v[1].IsScalar() && v[1].Scalar() == "ACTIVE")
+                return {"GPU_ACTIVE", v[2].as<std::string>()};
+            const int index = v[1].as<int>();
+            if (group == "GPU" && (index < 0 || index > 9))
+                throw std::runtime_error("GPU index must be between 0 and 9 or ACTIVE");
+            return {group + std::to_string(index), v[2].as<std::string>()};
+        }
     }
 
     throw std::runtime_error("value must be scalar or sequence");

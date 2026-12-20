@@ -1,6 +1,7 @@
 #pragma once
 #include "work_signal.h"
 #include <algorithm>
+#include <atomic>
 #include "../render/colors.h"
 #include <cstdint>
 #include <chrono>
@@ -189,6 +190,13 @@ public:
 
     Client(pid_t pid_, IPCServer* ipc_, MangoHudServer* server_, sd_bus* bus_);
 
+    std::string active_gpu() const {
+        const int idx = active_gpu_index.load(std::memory_order_relaxed);
+        if (idx < 0 || idx > 9)
+            return {};
+        return "GPU" + std::to_string(idx);
+    }
+
     bool focused() const {
         return x11_focused || !focused_seats.empty();
     }
@@ -212,6 +220,10 @@ public:
     ~Client();
 
 private:
+    int64_t app_render_minor = -1;
+    std::atomic<int> active_gpu_index{-1};
+    void update_active_gpu(int64_t minor);
+
     std::thread thread;
     sd_bus_slot* handshake_slot = nullptr;
     sd_bus_slot* frame_samples_slot = nullptr;

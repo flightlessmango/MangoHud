@@ -515,10 +515,11 @@ int IPCClient::push_queue() {
         }
 
         // TODO: Separate focus and HDR status updates from frame samples to keep frame messages lightweight.
-        r = sd_bus_message_append(m, "bii", static_cast<int>(x11_focused.load()),
-                                  static_cast<int32_t>(hdr_status.load()), anti_lag_status.load());
+        r = sd_bus_message_append(m, "biix", static_cast<int>(x11_focused.load()),
+                                  static_cast<int32_t>(hdr_status.load()), anti_lag_status.load(),
+                                  render_minor.load(std::memory_order_relaxed));
         if (r < 0) {
-            SPDLOG_ERROR("push_queue: append focus and HDR status {} ({})", r, strerror(-r));
+            SPDLOG_ERROR("push_queue: append client state {} ({})", r, strerror(-r));
             sd_bus_message_unref(m);
             return r;
         }

@@ -202,10 +202,6 @@ GPU::GPU(
     name(gpu_name(vendor_id, device_id, drm_node)),
     worker_thread_name(thread_name) {}
 
-int GPU::renderer() const {
-    return render_minor;
-}
-
 GPU::~GPU() {
     stop_polling();
 }

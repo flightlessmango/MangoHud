@@ -45,7 +45,6 @@ public:
 
     virtual ~GPU();
 
-    int renderer() const;
     void add_pid(pid_t pid);
     void print_metrics();
     void start_thread_worker();

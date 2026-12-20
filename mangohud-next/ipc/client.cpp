@@ -55,6 +55,27 @@ static OutputMode configured_output_mode(MangoHudServer* server)
     return OutputMode::App;
 }
 
+void Client::update_active_gpu(int64_t minor)
+{
+    if (minor == app_render_minor)
+        return;
+
+    int idx = -1;
+    if (minor >= 0 && server && server->metrics) {
+        const auto gpus = server->available_gpus();
+        for (size_t i = 0; i < gpus.size(); ++i) {
+            if (gpus[i]->render_minor == minor) {
+                idx = static_cast<int>(i);
+                break;
+            }
+        }
+    }
+
+    SPDLOG_DEBUG("client {} render minor changed from {} to {} (GPU index {})", pid, app_render_minor, minor, idx);
+    app_render_minor = minor;
+    active_gpu_index.store(idx, std::memory_order_relaxed);
+}
+
 Client::Client(pid_t pid_, IPCServer* ipc_, MangoHudServer* server_, sd_bus* bus_)
     : pid(pid_),
       ipc(ipc_),
@@ -201,6 +222,7 @@ int Client::on_connect(sd_bus_message* m, void* userdata, sd_bus_error* ret_erro
     }
     self->pEngineName = engine;
     self->vulkanDriver = vulkan_driver;
+    self->update_active_gpu(render_minor);
     self->wayland_display = resolve_wayland_display(self->pid, wayland_display);
     const auto client_wayland_display = self->wayland_display;
     if (gamescope_session) {
@@ -486,9 +508,11 @@ int Client::frame_samples(sd_bus_message* m, void* userdata, sd_bus_error* ret_e
     int x11_focused = 0;
     int32_t hdr_status = -1;
     int32_t anti_lag_status = -1;
-    int r = sd_bus_message_read(m, "bii", &x11_focused, &hdr_status, &anti_lag_status);
-    if (r <= 0 || hdr_status < -1 || hdr_status > 1 || anti_lag_status < -1 || anti_lag_status > 1) {
-        SPDLOG_ERROR("frame_samples: invalid focus or HDR status ({})", r);
+    int64_t render_minor = -1;
+    int r = sd_bus_message_read(m, "biix", &x11_focused, &hdr_status, &anti_lag_status, &render_minor);
+    if (r <= 0 || hdr_status < -1 || hdr_status > 1 || anti_lag_status < -1 || anti_lag_status > 1 ||
+        render_minor < -1) {
+        SPDLOG_ERROR("frame_samples: invalid client state ({})", r);
         return r < 0 ? r : -EINVAL;
     }
     std::vector<std::string> focused_seats;
@@ -546,6 +570,9 @@ int Client::frame_samples(sd_bus_message* m, void* userdata, sd_bus_error* ret_e
     }
 
     r = sd_bus_message_exit_container(m);
+    if (r < 0)
+        return r;
+    self->update_active_gpu(render_minor);
     return sd_bus_reply_method_return(m, "");
 }
 

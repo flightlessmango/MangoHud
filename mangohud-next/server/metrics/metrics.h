@@ -2,6 +2,7 @@
 #include <string>
 #include <unordered_map>
 #include <mutex>
+#include <shared_mutex>
 #include <thread>
 #include <atomic>
 #include <string_view>
@@ -24,7 +25,7 @@ public:
     std::shared_ptr<Config> cfg;
     Metrics(IPCServer& ipc, std::shared_ptr<Config> cfg_, CPU& cpu_);
     void update();
-    Metric get(const char* a, const char* b, const pid_t pid);
+    Metric get(const MetricRef& ref, const Client& client);
     void update_table();
     void update_client();
     void add_client_pid(pid_t pid);
@@ -45,7 +46,7 @@ private:
     IPCServer& ipc;
     GPUS gpus;
     CPU& cpu;
-    std::mutex m;
+    std::shared_mutex m;
     std::thread thread;
     std::thread client_thread;
     std::atomic<bool> stop {false};
@@ -56,7 +57,7 @@ private:
     std::unordered_map<pid_t, MetricTable> client_gpu_metrics;
 
     void populate_tables(const std::vector<std::shared_ptr<Client>>& clients);
-    void assign_values(hudTable* t, pid_t pid, hudTable* render_table);
+    void assign_values(hudTable* t, const Client& client, hudTable* render_table);
     void format_into(std::string& dst, const char* fmt, ...) const;
     std::string engine_name(const std::string& engine) ;
 };
