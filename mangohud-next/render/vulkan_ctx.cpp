@@ -517,8 +517,7 @@ bool VkCtx::allocate_memory(VkImage image, VkDeviceMemory& memory,
         }
 
         exportInfo.handleTypes = handleType;
-        if (dedicatedReq.requiresDedicatedAllocation || dedicatedReq.prefersDedicatedAllocation)
-            exportInfo.pNext = &dedicatedAlloc;
+        exportInfo.pNext = &dedicatedAlloc;
 
         ai.pNext = &exportInfo;
         ai.memoryTypeIndex = memType;

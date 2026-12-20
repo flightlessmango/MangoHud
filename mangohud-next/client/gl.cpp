@@ -49,6 +49,7 @@ std::array<uint8_t, 16> GLX::device_uuid()
 GLX::GLX() {
     p_glCreateMemoryObjectsEXT = (PFNGLCREATEMEMORYOBJECTSEXTPROC)glx_gp("glCreateMemoryObjectsEXT");
     p_glDeleteMemoryObjectsEXT = (PFNGLDELETEMEMORYOBJECTSEXTPROC)glx_gp("glDeleteMemoryObjectsEXT");
+    p_glMemoryObjectParameterivEXT = (PFNGLMEMORYOBJECTPARAMETERIVEXTPROC)glx_gp("glMemoryObjectParameterivEXT");
     p_glImportMemoryFdEXT      = (PFNGLIMPORTMEMORYFDEXTPROC)glx_gp("glImportMemoryFdEXT");
     p_glTexStorageMem2DEXT     = (PFNGLTEXSTORAGEMEM2DEXTPROC)glx_gp("glTexStorageMem2DEXT");
 }
@@ -135,7 +136,8 @@ bool GLX::import_dmabuf(const Fdinfo& fdinfo, GLuint& tex, GLuint& memobj, int f
 }
 
 bool GLX::import_opaque_fd(GLuint tex, const Fdinfo& fdinfo, GLuint& memobj, int f) {
-    if (!p_glCreateMemoryObjectsEXT || !p_glImportMemoryFdEXT || !p_glTexStorageMem2DEXT) {
+    if (!p_glCreateMemoryObjectsEXT || !p_glMemoryObjectParameterivEXT ||
+        !p_glImportMemoryFdEXT || !p_glTexStorageMem2DEXT) {
         fprintf(stderr, "missing GL_EXT_memory_object_fd procs\n");
         return false;
     }
@@ -149,6 +151,10 @@ bool GLX::import_opaque_fd(GLuint tex, const Fdinfo& fdinfo, GLuint& memobj, int
 
     p_glCreateMemoryObjectsEXT(1, &memobj);
     if (drain_gl_errors("glCreateMemoryObjectsEXT")) return false;
+
+    const GLint dedicated = GL_TRUE;
+    p_glMemoryObjectParameterivEXT(memobj, GL_DEDICATED_MEMORY_OBJECT_EXT, &dedicated);
+    if (drain_gl_errors("glMemoryObjectParameterivEXT")) return false;
 
     glBindTexture(GL_TEXTURE_2D, tex);
     if (drain_gl_errors("glBindTexture")) return false;

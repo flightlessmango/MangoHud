@@ -213,6 +213,7 @@ private:
     std::unordered_map<GLXContext, CtxRes> contexts;
     PFNGLCREATEMEMORYOBJECTSEXTPROC     p_glCreateMemoryObjectsEXT = nullptr;
     PFNGLDELETEMEMORYOBJECTSEXTPROC     p_glDeleteMemoryObjectsEXT = nullptr;
+    PFNGLMEMORYOBJECTPARAMETERIVEXTPROC p_glMemoryObjectParameterivEXT = nullptr;
     PFNGLIMPORTMEMORYFDEXTPROC          p_glImportMemoryFdEXT      = nullptr;
     PFNGLTEXSTORAGEMEM2DEXTPROC         p_glTexStorageMem2DEXT     = nullptr;
 
