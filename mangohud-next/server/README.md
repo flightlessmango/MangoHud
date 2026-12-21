@@ -134,10 +134,14 @@ excluding its unit, to reduce resizing as values change. Set `0` to reserve
 only the content’s actual width. Explicit reservations override automatic
 reservations in the same column; all cells still fit their content.
 
-`separator: true` draws a line at the cell's right edge. A string such as
-`separator: "/"` is centered between cells, with space reserved to fit it.
-Use `separator_color` (default white) and `separator_thickness` (lines only,
-default `1`) to customize it.
+`separator: true` draws a divider at the cell's right edge. A string such as
+`separator: "/"` is centered between cells. Use `separator_color` (default
+white) and `separator_thickness` (lines only, default `1`) to customize it.
+
+`border` paints one or more cell edges without changing cell size or spacing.
+Use `border: bottom` for one edge or `border: [top, bottom, left, right]` for
+several. Use `border_color` (default white) and `border_thickness` (default
+`1`) to customize the stroke.
 
 `font_size` sets an exact size for a cell. `font_scale` scales the HUD default font size for that cell. If both are set, `font_size` is used.
 

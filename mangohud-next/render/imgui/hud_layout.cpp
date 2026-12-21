@@ -330,6 +330,7 @@ HudLayout layout_hud(const hudTable& table, Font& fonts, std::string_view inheri
         const float height = heights[r];
         const float step = r + 1 == rows.size() ? height : std::max(0.0f, height + table.row_gap);
         out.bounds = {0.0f, y, 0.0f, y + height};
+        int previous_end_column = -1;
         for (auto& cell : rows[r]) {
             auto& layout = cell.layout;
             const float width =
@@ -351,11 +352,44 @@ HudLayout layout_hud(const hudTable& table, Font& fonts, std::string_view inheri
                 run.pos += ImVec2(layout.bounds.Max.x - bounds.GetWidth() * 0.5f,
                                   y + (height - bounds.GetHeight()) * 0.5f);
             }
+            const auto& style = hud_cell_style(*layout.cell);
             if (layout.separator)
                 layout.separator->Translate({layout.bounds.Max.x - 1.0f,
                                              y + (height - layout.separator->GetHeight()) * 0.5f});
+            const auto& bounds = layout.bounds;
+            const float inset = style.border_thickness * 0.5f + hud_outline;
+            const float inset_x = std::min(inset, bounds.GetWidth() * 0.5f);
+            const float inset_y = std::min(inset, bounds.GetHeight() * 0.5f);
+            const float left = bounds.Min.x + inset_x;
+            const float right = bounds.Max.x - inset_x;
+            const float top = bounds.Min.y + inset_y;
+            const float bottom = bounds.Max.y - inset_y;
+            if (style.border[BorderLeft])
+                layout.borders[BorderLeft] = ImRect(left, bounds.Min.y, left, bounds.Max.y);
+            if (style.border[BorderRight])
+                layout.borders[BorderRight] = ImRect(right, bounds.Min.y, right, bounds.Max.y);
+            if (style.border[BorderTop])
+                layout.borders[BorderTop] = ImRect(bounds.Min.x, top, bounds.Max.x, top);
+            if (style.border[BorderBottom])
+                layout.borders[BorderBottom] = ImRect(bounds.Min.x, bottom, bounds.Max.x, bottom);
+            if (previous_end_column == cell.column) {
+                auto& previous = out.cells.back();
+                const auto& previous_style = hud_cell_style(*previous.cell);
+                if (previous_style.border_color == style.border_color &&
+                    previous_style.border_thickness == style.border_thickness) {
+                    for (auto edge : {BorderTop, BorderBottom}) {
+                        auto& a = previous.borders[edge];
+                        auto& b = layout.borders[edge];
+                        if (a && b) {
+                            b->Min.x = a->Min.x;
+                            a.reset();
+                        }
+                    }
+                }
+            }
             if (cell.has_content)
                 out.bounds.Max.x = std::max(out.bounds.Max.x, x[cell.column] + width);
+            previous_end_column = cell.column + cell.span;
             out.cells.push_back(std::move(layout));
         }
         result.size.y = std::max(result.size.y, out.bounds.Max.y);

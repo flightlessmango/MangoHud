@@ -97,15 +97,35 @@ static void draw_separators(const HudLayout& layout, ImVec2 origin) {
                 draw_separators(*cell.nested, origin + cell.content.Min);
             if (cell.separator_text)
                 draw_text(*cell.separator_text, origin);
-            if (!cell.separator)
-                continue;
-            const auto& line = *cell.separator;
             const auto& style = hud_cell_style(*cell.cell);
-            draw.AddLine(origin + line.Min, origin + line.Max, IM_COL32(0, 0, 0, 255),
-                         style.separator_thickness + hud_outline * 2.0f);
-            draw.AddLine(origin + line.Min, origin + line.Max,
-                         ImGui::ColorConvertFloat4ToU32(style.separator_vec),
-                         style.separator_thickness);
+            const auto draw_line = [&](const ImRect& line, ImVec4 color, float thickness,
+                                       float outline_thickness) {
+                draw.AddLine(origin + line.Min, origin + line.Max, IM_COL32(0, 0, 0, 255),
+                             outline_thickness);
+                draw.AddLine(origin + line.Min, origin + line.Max,
+                             ImGui::ColorConvertFloat4ToU32(color), thickness);
+            };
+            if (cell.separator)
+                draw_line(*cell.separator, style.separator_vec, style.separator_thickness,
+                          style.separator_thickness + hud_outline * 2.0f);
+            for (auto edge : {BorderLeft, BorderRight, BorderTop, BorderBottom}) {
+                const auto& line = cell.borders[edge];
+                if (!line)
+                    continue;
+                ImRect bounds = cell.bounds;
+                const bool horizontal = edge == BorderTop || edge == BorderBottom;
+                if (horizontal) {
+                    bounds.Min.x = line->Min.x;
+                    bounds.Max.x = line->Max.x;
+                }
+                if (bounds.GetWidth() <= 0.0f || bounds.GetHeight() <= 0.0f)
+                    continue;
+                const float extent = horizontal ? bounds.GetHeight() : bounds.GetWidth();
+                draw.PushClipRect(origin + bounds.Min, origin + bounds.Max, true);
+                draw_line(*line, style.border_vec, std::min(style.border_thickness, extent),
+                          std::min(style.border_thickness + hud_outline * 2.0f, extent));
+                draw.PopClipRect();
+            }
         }
 }
 

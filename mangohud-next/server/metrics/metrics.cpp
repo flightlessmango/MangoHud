@@ -661,6 +661,8 @@ void Metrics::assign_values(hudTable* t, const Client& client, hudTable* render_
                     value.style.background_vec = color.get(value.style.background_color);
                 if (value.style.separator)
                     value.style.separator_vec = color.get(value.style.separator_color);
+                if (value.style.border.any())
+                    value.style.border_vec = color.get(value.style.border_color);
             }, *cell);
         }
         render_table->rows.push_back(std::move(parsed_row));

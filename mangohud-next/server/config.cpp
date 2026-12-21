@@ -249,6 +249,32 @@ static CellStyle parse_cell_style(const YAML::Node& cell) {
         if (separator.Tag() == "!" || !YAML::convert<bool>::decode(separator, style.separator))
             style.separator_text = separator.as<std::string>();
     }
+    if (const auto border = cell["border"]) {
+        const auto set_edge = [&](const YAML::Node& node) {
+            const auto edge = node.as<std::string>();
+            if (edge == "left") style.border.set(BorderLeft);
+            else if (edge == "right") style.border.set(BorderRight);
+            else if (edge == "top") style.border.set(BorderTop);
+            else if (edge == "bottom") style.border.set(BorderBottom);
+            else throw std::runtime_error("unknown border edge: " + edge);
+        };
+        if (border.IsSequence()) {
+            for (const auto& edge : border)
+                set_edge(edge);
+        } else if (border.IsScalar()) {
+            set_edge(border);
+        } else {
+            throw std::runtime_error("border must be an edge or a list of edges");
+        }
+    }
+    if (cell["border_color"])
+        style.border_color = cell["border_color"].as<std::string>();
+    if (const auto border_thickness = cell["border_thickness"]) {
+        const float thickness = border_thickness.as<float>();
+        if (!std::isfinite(thickness))
+            throw std::runtime_error("border thickness must be finite");
+        style.border_thickness = std::max(1.0f, thickness);
+    }
     if (cell["separator_color"])
         style.separator_color = cell["separator_color"].as<std::string>();
     if (cell["separator_thickness"])

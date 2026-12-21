@@ -1,4 +1,6 @@
 #pragma once
+
+#include <bitset>
 #include <stdint.h>
 #include <string>
 #include <variant>
@@ -28,9 +30,15 @@ enum class CellAlign {
     Right,
 };
 
+enum BorderEdge { BorderLeft, BorderRight, BorderTop, BorderBottom, BorderCount };
+
 struct CellStyle {
     float padding = -1.0f;
     bool separator = false;
+    std::bitset<BorderCount> border;
+    std::string border_color = "FFFFFF";
+    ImVec4 border_vec = {1.0f, 1.0f, 1.0f, 1.0f};
+    float border_thickness = 1.0f;
     std::string separator_text;
     std::string separator_color = "FFFFFF";
     ImVec4 separator_vec = {1.0f, 1.0f, 1.0f, 1.0f};
