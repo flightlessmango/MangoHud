@@ -285,6 +285,34 @@ const MetricCatalog& Metrics::metric_catalog() {
     return catalog;
 }
 
+bool Metrics::is_known_metric(const MetricRef& ref) {
+    const auto& catalog = metric_catalog();
+    std::string group = ref.a;
+    size_t gpu_index;
+    if (group == "GPU_ACTIVE" || parse_gpu_index(group.c_str(), gpu_index)) {
+        group = "GPU";
+    } else if (group.starts_with("CPU") && group.size() > 3 &&
+               (group.size() == 4 || group[3] != '0') &&
+               std::all_of(group.begin() + 3, group.end(), [](char c) {
+                   return c >= '0' && c <= '9';
+               })) {
+        group = "CPU_CORE";
+    } else if (group == "GPU" || group == "CPU_CORE") {
+        return false;
+    }
+
+    const auto contains = [&](const MetricSchema& table) {
+        const auto it = table.find(group);
+        return it != table.end() && it->second.contains(ref.b);
+    };
+    if (contains(catalog.system) || contains(catalog.client))
+        return true;
+    if (group != "GLOBAL")
+        return false;
+    const auto key = to_uppercase(ref.b);
+    return Exec::value_command(key) != nullptr;
+}
+
 const std::string& Metrics::metrics_json_catalog() {
     const auto scope_json = [](const MetricSchema& scope) {
         std::string result = "{";

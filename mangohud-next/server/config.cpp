@@ -7,6 +7,7 @@
 #include <filesystem>
 
 #include "config.h"
+#include "metrics/metrics.h"
 #include "common/table_structs.h"
 #include "string_utils.h"
 #include "IconsForkAwesome.h"
@@ -156,7 +157,7 @@ static bool validate_yaml(const YAML::Node& doc) {
     return validate_table(doc["hud_table"]);
 }
 
-static MetricRef parse_value(const YAML::Node& v) {
+static MetricRef parse_metric_ref(const YAML::Node& v) {
     if (!v) throw std::runtime_error("missing value");
 
     if (v.IsScalar())
@@ -178,6 +179,13 @@ static MetricRef parse_value(const YAML::Node& v) {
     }
 
     throw std::runtime_error("value must be scalar or sequence");
+}
+
+static MetricRef parse_value(const YAML::Node& node) {
+    auto ref = parse_metric_ref(node);
+    if (!Metrics::is_known_metric(ref))
+        SPDLOG_WARN("Unknown metric reference {} at line {}", YAML::Dump(node), node.Mark().line + 1);
+    return ref;
 }
 
 static ProgressBound parse_progress_bound(const YAML::Node& v, float fallback) {

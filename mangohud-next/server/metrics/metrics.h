@@ -41,6 +41,7 @@ public:
     void update_client();
     void add_client_pid(pid_t pid);
     static const MetricCatalog& metric_catalog();
+    static bool is_known_metric(const MetricRef& ref);
     static const std::string& metrics_json_catalog();
     std::string system_json_snapshot();
     std::string clients_json_snapshot();
