@@ -2,11 +2,13 @@
 #include <numeric>
 #include <sstream>
 #include <cmath>
+#include <filesystem>
 
 #include "cpu.hpp"
 #include "power/rapl.hpp"
 #include "power/zenpower.hpp"
 #include "power/zenergy.hpp"
+#include "../../common/helpers.hpp"
 
 CPU::CPU() {
     ifs_stat.open("/proc/stat");
@@ -278,4 +280,50 @@ int CPUTemp::get_temperature() {
     hwmon.poll_sensors();
     float temp = hwmon.get_sensor_value("temperature") / 1'000.f;
     return std::round(temp);
+}
+
+std::optional<int> get_platform_fan_speed()
+{
+    struct platform_fan {
+        std::string path;
+        int divisor;
+    };
+
+    // like the legacy "fan" option, only the system fan of the Steam Deck and the Steam Frame
+    static const std::optional<platform_fan> fan = []() -> std::optional<platform_fan> {
+        std::error_code ec;
+
+        for (const auto& entry : std::filesystem::directory_iterator("/sys/class/hwmon", ec)) {
+            const std::string dir = entry.path().string();
+            const std::string name = read_line(dir + "/name");
+            int divisor;
+
+            if (name.find("steamdeck_hwmon") != std::string::npos)
+                divisor = 1;
+            else if (name.find("slg4ax46073v") != std::string::npos)
+                divisor = 2;
+            else
+                continue;
+
+            if (!std::filesystem::exists(dir + "/fan1_input", ec))
+                continue;
+
+            SPDLOG_INFO("Using {} ({}/fan1_input) for cpu fan speed", name, dir);
+            return platform_fan { dir + "/fan1_input", divisor };
+        }
+
+        SPDLOG_DEBUG("no platform fan sensor found");
+        return std::nullopt;
+    }();
+
+    if (!fan)
+        return std::nullopt;
+
+    std::ifstream file(fan->path);
+    int rpm;
+
+    if (!(file >> rpm))
+        return std::nullopt;
+
+    return rpm / fan->divisor;
 }
