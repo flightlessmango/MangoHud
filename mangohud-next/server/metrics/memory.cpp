@@ -10,19 +10,14 @@
 #include "memory.hpp"
 #include "../common/helpers.hpp"
 
-std::map<std::string, float> get_ram_info() {
-    std::map<std::string, float> ret = {
-        { "total"       , 0.f },
-        { "used"        , 0.f },
-        { "swap_used"   , 0.f }
-    };
-
+RamInfo get_ram_info() {
+    RamInfo ram;
     std::ifstream file("/proc/meminfo");
     std::map<std::string, float> meminfo;
 
     if (!file.is_open()) {
         SPDLOG_ERROR("can't open /proc/meminfo");
-        return ret;
+        return ram;
     }
 
     for (std::string line; std::getline(file, line);) {
@@ -31,11 +26,11 @@ std::map<std::string, float> get_ram_info() {
         meminfo[key] = std::stoull(val) / 1024.f / 1024.f;
     }
 
-    ret["total"]        = meminfo["MemTotal"];
-    ret["used"]         = meminfo["MemTotal"]  - meminfo["MemAvailable"];
-    ret["swap_used"]    = meminfo["SwapTotal"] - meminfo["SwapFree"];
+    ram.total        = meminfo["MemTotal"];
+    ram.used         = meminfo["MemTotal"]  - meminfo["MemAvailable"];
+    ram.swap_used    = meminfo["SwapTotal"] - meminfo["SwapFree"];
 
-    return ret;
+    return ram;
 }
 
 std::map<std::string, float> get_process_memory(pid_t pid)

@@ -1,6 +1,7 @@
 #include "metrics.h"
 #include "memory.hpp"
 #include <variant>
+#include <type_traits>
 #include <string_view>
 #include <cctype>
 #include <algorithm>
@@ -126,6 +127,199 @@ void Metrics::add_client_pid(pid_t pid) {
         gpu->add_pid(pid);
 }
 
+using MetricGroup = MetricTable::mapped_type;
+
+static void populate_gpu_metrics(MetricGroup& group, const std::string& name,
+                                 const std::optional<gpu_metrics_system_t>& sample) {
+    group["NAME"] = {name};
+    if (!sample)
+        return;
+
+    const auto& gpu_metrics = *sample;
+    group["LOAD"] = {gpu_metrics.load, "%"};
+    group["VRAM_USED"] = {gpu_metrics.vram_used, "GiB"};
+    group["GTT_USED"] = {gpu_metrics.gtt_used, "GiB"};
+    group["VRAM_TOTAL"] = {gpu_metrics.memory_total, "GiB"};
+    group["VRAM_CLOCK"] = {gpu_metrics.memory_clock, "MHz"};
+    group["VRAM_TEMP"] = {gpu_metrics.memory_temp, "°C"};
+    group["TEMP"] = {gpu_metrics.temperature, "°C"};
+    group["JUNCTION_TEMP"] = {gpu_metrics.junction_temperature, "°C"};
+    group["CORE_CLOCK"] = {gpu_metrics.core_clock, "MHz"};
+    group["VOLTAGE"] = {gpu_metrics.voltage, "mV"};
+    group["POWER"] = {(int)gpu_metrics.power_usage, "W"};
+    group["POWER_LIMIT"] = {(int)gpu_metrics.power_limit, "W"};
+    group["FAN_SPEED"] = {gpu_metrics.fan_speed, gpu_metrics.fan_rpm ? "RPM" : "%"};
+}
+
+static void populate_process_metrics(MetricGroup& group, const gpu_metrics_process_t& process) {
+    group["PROCESS_LOAD"] = {process.load, "%"};
+    group["PROCESS_VRAM_USED"] = {process.vram_used, "GiB"};
+    group["PROCESS_GTT_USED"] = {process.gtt_used, "GiB"};
+}
+
+static void populate_cpu_metrics(MetricTable& table, const cpu_info_t& cpu_metrics,
+                                 const std::vector<core_info_t>& cores) {
+    auto& group = table["CPU"];
+    group["LOAD"] = {cpu_metrics.load, "%"};
+    group["FREQ"] = {cpu_metrics.frequency, "MHz"};
+    group["TEMP"] = {cpu_metrics.temp, "°C"};
+    group["POWER"] = {(int)cpu_metrics.power, "W"};
+    group["UNCORE_POWER"] = {(int)cpu_metrics.uncore_power, "W"};
+
+    const auto max_core = std::max_element(
+        cores.begin(), cores.end(),
+        [](const auto& a, const auto& b) { return a.load < b.load; });
+    if (max_core != cores.end())
+        group["MAX_LOAD"] = {max_core->load, "%"};
+
+    for (size_t i = 0; i < cores.size(); i++) {
+        auto& core = table["CPU" + std::to_string(i)];
+        core["LOAD"] = {cores[i].load, "%"};
+        core["FREQ"] = {cores[i].frequency, "MHz"};
+    }
+}
+
+static void populate_ram_metrics(MetricGroup& group, const RamInfo& ram,
+                                 std::optional<int> temperature) {
+    group["TOTAL"] = {ram.total, "GiB"};
+    group["USED"] = {ram.used, "GiB"};
+    group["SWAP_USED"] = {ram.swap_used, "GiB"};
+    if (temperature)
+        group["TEMP"] = {*temperature, "°C"};
+}
+
+void Metrics::populate_client_metrics(MetricGroup& metrics, Client& client) {
+    auto& frame_stats = client.stats_for(SampleType::Frame);
+    auto& refresh_stats = client.stats_for(SampleType::Refresh);
+    auto& app_stats = client.stats_for(SampleType::App);
+    auto& hud_stats = client.stats_for(SampleType::Hud);
+
+    metrics["ENGINE_NAME"] = {engine_name(client.pEngineName)};
+    metrics["VULKAN_DRIVER"] = {client.vulkanDriver};
+    metrics["HDR"] = {client.hdr.status()};
+    metrics["ANTI_LAG"] = {client.anti_lag_status == 1 ? "ON" : "OFF"};
+    metrics["FOCUSED"] = {client.focused() ? "true" : "false"};
+    metrics["FOCUSED_SEATS"] = {join_strings(client.focused_seats, ",")};
+    if (client.resolutionWidth && client.resolutionHeight)
+        metrics["RESOLUTION"] = {std::to_string(client.resolutionWidth) + "x" + std::to_string(client.resolutionHeight)};
+
+    // TODO fps and frametime updates should match other metrics at 500ms
+    // frametimes should still be this fast
+    metrics["FPS"] = {frame_stats.avg_fps(), "FPS"};
+    metrics["REFRESH_FPS"] = {refresh_stats.avg_fps(), "FPS"};
+    metrics["APP_FPS"] = {app_stats.avg_fps(), "FPS"};
+    metrics["HUD_FPS"] = {hud_stats.avg_fps(), "FPS"};
+    metrics["FRAMETIME"] = {frame_stats.avg_frametime(), "ms"};
+    metrics["REFRESH_FRAMETIME"] = {refresh_stats.avg_frametime(), "ms"};
+    metrics["APP_FRAMETIME"] = {app_stats.avg_frametime(), "ms"};
+    metrics["HUD_FRAMETIME"] = {hud_stats.avg_frametime(), "ms"};
+    const auto [frame_min, frame_max] = frame_stats.minmax_frametime();
+    const auto [refresh_min, refresh_max] = refresh_stats.minmax_frametime();
+    const auto [app_min, app_max] = app_stats.minmax_frametime();
+    const auto [hud_min, hud_max] = hud_stats.minmax_frametime();
+    metrics["FRAMETIME_MIN"] = {frame_min, "ms"};
+    metrics["FRAMETIME_MAX"] = {frame_max, "ms"};
+    metrics["REFRESH_FRAMETIME_MIN"] = {refresh_min, "ms"};
+    metrics["REFRESH_FRAMETIME_MAX"] = {refresh_max, "ms"};
+    metrics["APP_FRAMETIME_MIN"] = {app_min, "ms"};
+    metrics["APP_FRAMETIME_MAX"] = {app_max, "ms"};
+    metrics["HUD_FRAMETIME_MIN"] = {hud_min, "ms"};
+    metrics["HUD_FRAMETIME_MAX"] = {hud_max, "ms"};
+    metrics["FRAMETIMES"] = {frame_stats.frametimes_copy(), "ms"};
+    metrics["REFRESH_FRAMETIMES"] = {refresh_stats.frametimes_copy(), "ms"};
+    metrics["APP_FRAMETIMES"] = {app_stats.frametimes_copy(), "ms"};
+    metrics["HUD_FRAMETIMES"] = {hud_stats.frametimes_copy(), "ms"};
+    metrics["FRAME_COUNT"] = {frame_stats.frame_count()};
+}
+
+
+const MetricCatalog& Metrics::metric_catalog() {
+    static const MetricCatalog catalog = [] {
+        MetricTable system, client;
+        populate_gpu_metrics(system["GPU"], {}, gpu_metrics_system_t{});
+        system["GPU"]["FAN_SPEED"].unit.clear();
+        populate_cpu_metrics(system, {}, {core_info_t{}});
+        system["CPU_CORE"] = std::move(system.at("CPU0"));
+        system.erase("CPU0");
+        populate_ram_metrics(system["RAM"], {}, 0);
+
+        Client dummy(0, nullptr, nullptr, nullptr);
+        dummy.resolutionWidth = dummy.resolutionHeight = 1;
+        populate_client_metrics(client["GLOBAL"], dummy);
+        populate_process_metrics(client["GPU"], {});
+        for (const auto& [key, command] : Exec::value_commands()) {
+            auto& scope = std::string_view(command).find("{pid}") == std::string_view::npos
+                ? system : client;
+            scope["GLOBAL"][std::string(key)] = {std::string{}};
+        }
+
+        const auto make_schema = [](MetricTable& table) {
+            MetricSchema schema;
+            for (auto& [group_name, group] : table) {
+                auto& definitions = schema[group_name];
+                for (auto& [key, metric] : group) {
+                    const auto type = [](const auto& value) -> std::string_view {
+                        using T = std::decay_t<decltype(value)>;
+                        if constexpr (std::is_same_v<T, int>)
+                            return "int";
+                        else if constexpr (std::is_same_v<T, uint64_t>)
+                            return "uint64";
+                        else if constexpr (std::is_same_v<T, float>)
+                            return "float";
+                        else if constexpr (std::is_same_v<T, std::vector<float>>)
+                            return "float[]";
+                        else {
+                            static_assert(std::is_same_v<T, std::string>);
+                            return "string";
+                        }
+                    };
+                    definitions.emplace(key, MetricDefinition{
+                        metric.val ? std::visit(type, *metric.val) : "unknown",
+                        std::move(metric.unit)});
+                }
+            }
+            return schema;
+        };
+        return MetricCatalog{make_schema(system), make_schema(client)};
+    }();
+    return catalog;
+}
+
+const std::string& Metrics::metrics_json_catalog() {
+    const auto scope_json = [](const MetricSchema& scope) {
+        std::string result = "{";
+        bool first = true;
+        for (const auto& [name, group] : scope) {
+            if (!first)
+                result += ',';
+            first = false;
+            append_json_string(result, name);
+            result += ":{";
+            bool first_metric = true;
+            for (const auto& [key, metric] : group) {
+                if (!first_metric)
+                    result += ',';
+                first_metric = false;
+                append_json_string(result, key);
+                result += R"(:{"value":null,"type":)";
+                append_json_string(result, metric.type);
+                if (!metric.unit.empty()) {
+                    result += R"(,"unit":)";
+                    append_json_string(result, metric.unit);
+                }
+                result += '}';
+            }
+            result += '}';
+        }
+        result += '}';
+        return result;
+    };
+    const auto& catalog = metric_catalog();
+    static const std::string json =
+        "{\"system\":" + scope_json(catalog.system) + ",\"client\":" + scope_json(catalog.client) + '}';
+    return json;
+}
+
 void Metrics::update() {
     while (!stop.load()) {
         MetricTable new_metrics;
@@ -134,70 +328,24 @@ void Metrics::update() {
         const auto now = std::chrono::steady_clock::now();
         for (const auto& [i, gpu] : enumerate(gpus.available())) {
             const std::string gpu_index = "GPU" + std::to_string(i);
-            new_metrics[gpu_index]["NAME"] = {gpu->name};
             gpu->stop_polling_if_idle(now, std::chrono::seconds(3));
-            if (!gpu->polling_active())
+            std::optional<gpu_metrics_system_t> sample;
+            if (gpu->polling_active())
+                sample = gpu->get_system_metrics();
+            populate_gpu_metrics(new_metrics[gpu_index], gpu->name, sample);
+            if (!sample)
                 continue;
 
-            auto gpu_metrics = gpu->get_system_metrics();
-            new_metrics[gpu_index]["LOAD"] = {gpu_metrics.load, "%"};
-            new_metrics[gpu_index]["VRAM_USED"] = {gpu_metrics.vram_used, "GiB"};
-            new_metrics[gpu_index]["GTT_USED"] = {gpu_metrics.gtt_used, "GiB"};
-            new_metrics[gpu_index]["VRAM_TOTAL"] = {gpu_metrics.memory_total, "GiB"};
-            new_metrics[gpu_index]["VRAM_CLOCK"] = {gpu_metrics.memory_clock, "MHz"};
-            new_metrics[gpu_index]["VRAM_TEMP"] = {gpu_metrics.memory_temp, "°C"};
-            new_metrics[gpu_index]["TEMP"] = {gpu_metrics.temperature, "°C"};
-            new_metrics[gpu_index]["JUNCTION_TEMP"] = {gpu_metrics.junction_temperature, "°C"};
-            new_metrics[gpu_index]["CORE_CLOCK"] = {gpu_metrics.core_clock, "MHz"};
-            new_metrics[gpu_index]["VOLTAGE"] = {gpu_metrics.voltage, "mV"};
-            new_metrics[gpu_index]["POWER"] = {(int)gpu_metrics.power_usage, "W"};
-            new_metrics[gpu_index]["POWER_LIMIT"] = {(int)gpu_metrics.power_limit, "W"};
-            new_metrics[gpu_index]["FAN_SPEED"] = {gpu_metrics.fan_speed, gpu_metrics.fan_rpm ? "RPM" : "%"};
-
-            for (const auto& client : clients) {
-                const auto process = gpu->get_process_metrics(client->pid);
-                auto& process_metrics = new_gpu_metrics[client->pid][gpu_index];
-                process_metrics["PROCESS_LOAD"] = {process.load, "%"};
-                process_metrics["PROCESS_VRAM_USED"] = {process.vram_used, "GiB"};
-                process_metrics["PROCESS_GTT_USED"] = {process.gtt_used, "GiB"};
-            }
+            for (const auto& client : clients)
+                populate_process_metrics(new_gpu_metrics[client->pid][gpu_index],
+                                         gpu->get_process_metrics(client->pid));
         }
 
         cpu.set_custom_temp_sensor(cfg->get<std::string>("cpu_sensor"));
         cpu.poll();
-        auto cpu_metrics = cpu.get_info();
-        new_metrics["CPU"]["LOAD"] = {cpu_metrics.load, "%"};
-        new_metrics["CPU"]["FREQ"] = {cpu_metrics.frequency, "MHz"};
-        new_metrics["CPU"]["TEMP"] = {cpu_metrics.temp, "°C"};
-        new_metrics["CPU"]["POWER"] = {(int)cpu_metrics.power, "W"};
-        new_metrics["CPU"]["UNCORE_POWER"] = {(int)cpu_metrics.uncore_power, "W"};
+        populate_cpu_metrics(new_metrics, cpu.get_info(), cpu.get_core_info());
 
-        auto core_metrics = cpu.get_core_info();
-
-        if (!core_metrics.empty()) {
-            const auto max_core = std::max_element(
-                core_metrics.begin(), core_metrics.end(),
-                [](const auto& a, const auto& b) {
-                    return a.load < b.load;
-                }
-            );
-
-            new_metrics["CPU"]["MAX_LOAD"] = {max_core->load, "%"};
-        }
-
-        for (size_t i = 0; i < core_metrics.size(); i++) {
-            const std::string core_index = "CPU" + std::to_string(i);
-
-            new_metrics[core_index]["LOAD"] = {core_metrics[i].load, "%"};
-            new_metrics[core_index]["FREQ"] = {core_metrics[i].frequency, "MHz"};
-        }
-
-        auto ram_metrics = get_ram_info();
-        for (auto& [k, v] : ram_metrics)
-            new_metrics["RAM"][to_uppercase(k)] = {v, "GiB"};
-
-        if (auto ram_temp = get_ram_temp())
-            new_metrics["RAM"]["TEMP"] = {*ram_temp, "°C"};
+        populate_ram_metrics(new_metrics["RAM"], get_ram_info(), get_ram_temp());
 
         {
             std::lock_guard lock(m);
@@ -222,47 +370,7 @@ void Metrics::update_client() {
             auto& metrics = new_metrics[std::to_string(client->pid)];
             std::lock_guard lock(client->m);
 
-            auto& frame_stats = client->stats_for(SampleType::Frame);
-            auto& refresh_stats = client->stats_for(SampleType::Refresh);
-            auto& app_stats = client->stats_for(SampleType::App);
-            auto& hud_stats = client->stats_for(SampleType::Hud);
-
-            metrics["ENGINE_NAME"] = {engine_name(client->pEngineName)};
-            metrics["VULKAN_DRIVER"] = {client->vulkanDriver};
-            metrics["HDR"] = {client->hdr.status()};
-            metrics["ANTI_LAG"] = {client->anti_lag_status == 1 ? "ON" : "OFF"};
-            metrics["FOCUSED"] = {client->focused() ? "true" : "false"};
-            metrics["FOCUSED_SEATS"] = {join_strings(client->focused_seats, ",")};
-            if (client->resolutionWidth && client->resolutionHeight)
-                metrics["RESOLUTION"] = {std::to_string(client->resolutionWidth) + "x" + std::to_string(client->resolutionHeight)};
-
-            // TODO fps and frametime updates should match other metrics at 500ms
-            // frametimes should still be this fast
-            metrics["FPS"] = {frame_stats.avg_fps(), "FPS"};
-            metrics["REFRESH_FPS"] = {refresh_stats.avg_fps(), "FPS"};
-            metrics["APP_FPS"] = {app_stats.avg_fps(), "FPS"};
-            metrics["HUD_FPS"] = {hud_stats.avg_fps(), "FPS"};
-            metrics["FRAMETIME"] = {frame_stats.avg_frametime(), "ms"};
-            metrics["REFRESH_FRAMETIME"] = {refresh_stats.avg_frametime(), "ms"};
-            metrics["APP_FRAMETIME"] = {app_stats.avg_frametime(), "ms"};
-            metrics["HUD_FRAMETIME"] = {hud_stats.avg_frametime(), "ms"};
-            const auto [frame_min, frame_max] = frame_stats.minmax_frametime();
-            const auto [refresh_min, refresh_max] = refresh_stats.minmax_frametime();
-            const auto [app_min, app_max] = app_stats.minmax_frametime();
-            const auto [hud_min, hud_max] = hud_stats.minmax_frametime();
-            metrics["FRAMETIME_MIN"] = {frame_min, "ms"};
-            metrics["FRAMETIME_MAX"] = {frame_max, "ms"};
-            metrics["REFRESH_FRAMETIME_MIN"] = {refresh_min, "ms"};
-            metrics["REFRESH_FRAMETIME_MAX"] = {refresh_max, "ms"};
-            metrics["APP_FRAMETIME_MIN"] = {app_min, "ms"};
-            metrics["APP_FRAMETIME_MAX"] = {app_max, "ms"};
-            metrics["HUD_FRAMETIME_MIN"] = {hud_min, "ms"};
-            metrics["HUD_FRAMETIME_MAX"] = {hud_max, "ms"};
-            metrics["FRAMETIMES"] = {frame_stats.frametimes_copy()};
-            metrics["REFRESH_FRAMETIMES"] = {refresh_stats.frametimes_copy()};
-            metrics["APP_FRAMETIMES"] = {app_stats.frametimes_copy()};
-            metrics["HUD_FRAMETIMES"] = {hud_stats.frametimes_copy()};
-            metrics["FRAME_COUNT"] = {frame_stats.frame_count()};
+            populate_client_metrics(metrics, *client);
         }
 
         {

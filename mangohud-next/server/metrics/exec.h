@@ -24,7 +24,7 @@ public:
 
     std::pair<bool, std::string> get(const std::string& command);
 
-    static const char* value_command(std::string_view name) {
+    static const auto& value_commands() {
         static constexpr std::pair<std::string_view, const char*> commands[] = {
             {"KERNEL", "uname -r"},
             {"OS_NAME", "sed -n 's/PRETTY_NAME=\\(.*\\)/\\1/p' /etc/os-release | tr -d '\"'"},
@@ -120,7 +120,11 @@ public:
             },
         };
 
-        for (const auto& [key, command] : commands) {
+        return commands;
+    }
+
+    static const char* value_command(std::string_view name) {
+        for (const auto& [key, command] : value_commands()) {
             if (key == name)
                 return command;
         }

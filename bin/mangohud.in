@@ -72,7 +72,7 @@ if [ "@mangohud_env@" = "MANGOHUD_NEXT" ]; then
             mangohud_next_dbus toggle_hud
             exit $?
             ;;
-        get_system|get_clients)
+        get_system|get_clients|get_metrics)
             mangohud_next_dbus "$1"
             exit $?
             ;;

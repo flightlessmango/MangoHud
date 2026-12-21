@@ -20,6 +20,17 @@ struct Metric {
 };
 using MetricTable = std::unordered_map<std::string,
                    std::unordered_map<std::string, Metric>>;
+struct MetricDefinition {
+    std::string_view type;
+    std::string unit;
+};
+using MetricSchema = std::unordered_map<std::string,
+                    std::unordered_map<std::string, MetricDefinition>>;
+struct MetricCatalog {
+    MetricSchema system;
+    MetricSchema client;
+};
+
 class Metrics {
 public:
     std::shared_ptr<Config> cfg;
@@ -29,6 +40,8 @@ public:
     void update_table();
     void update_client();
     void add_client_pid(pid_t pid);
+    static const MetricCatalog& metric_catalog();
+    static const std::string& metrics_json_catalog();
     std::string system_json_snapshot();
     std::string clients_json_snapshot();
     std::vector<std::shared_ptr<GPU>> available_gpus() const { return gpus.available(); }
@@ -59,5 +72,6 @@ private:
     void populate_tables(const std::vector<std::shared_ptr<Client>>& clients);
     void assign_values(hudTable* t, const Client& client, hudTable* render_table);
     void format_into(std::string& dst, const char* fmt, ...) const;
-    std::string engine_name(const std::string& engine) ;
+    static void populate_client_metrics(MetricTable::mapped_type& metrics, Client& client);
+    static std::string engine_name(const std::string& engine);
 };
