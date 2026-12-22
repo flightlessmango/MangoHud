@@ -50,6 +50,9 @@ std::condition_variable config_cv;
 bool config_ready = false;
 static std::shared_ptr<overlay_params> g_params;
 static std::mutex params_mtx;
+// Several threads can reload at once (one notifier per VkInstance, keybinds, instance
+// creation), and every reload rewrites HUDElements, the presets and the logger.
+static std::mutex parse_mtx;
 std::unique_ptr<GPUS> gpus = nullptr;
 std::shared_ptr<fpsLimiter> fps_limiter;
 
@@ -964,6 +967,7 @@ void
 parse_overlay_config(struct overlay_params *params,
                   const char *env, bool use_existing_preset)
 {
+   std::lock_guard<std::mutex> parse_lock(parse_mtx);
    SPDLOG_DEBUG("Version: {}", MANGOHUD_VERSION);
    std::vector<int> default_preset = {-1, 0, 1, 2, 3, 4};
    auto preset = std::move(params->preset);
