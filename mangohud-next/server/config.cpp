@@ -183,6 +183,8 @@ static MetricRef parse_metric_ref(const YAML::Node& v) {
 
 static MetricRef parse_value(const YAML::Node& node) {
     auto ref = parse_metric_ref(node);
+    if (ref.a == "GLOBAL" && ref.b == "GPU_NAME")
+        ref = {"GPU_ACTIVE", "NAME"};
     if (!Metrics::is_known_metric(ref))
         SPDLOG_WARN("Unknown metric reference {} at line {}", YAML::Dump(node), node.Mark().line + 1);
     return ref;

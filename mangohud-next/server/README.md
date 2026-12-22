@@ -185,6 +185,8 @@ value: [GPU, 0, LOAD]
 
 Single-name references, such as FPS, use metrics from the current application. Two-item references use a metric group and key, such as `[RAM, USED]`. GPU metrics accept indices from 0 to 9 or `ACTIVE`. `[GPU, 0, LOAD]` selects a fixed GPU. `[GPU, ACTIVE, LOAD]` follows the application’s GPU and leaves the value empty if its index is unknown or outside that range. CPU metrics support both aggregate and per-core references. Per-core references use a three-item form like GPU metrics `[CPU, 0, FREQ]`, while aggregate metrics use the two-item references such as `[CPU, LOAD]`.
 
+`GPU_NAME` is an alias for `[GPU, ACTIVE, NAME]`.
+
 Available metrics currently include:
 
 | Reference | Keys |
