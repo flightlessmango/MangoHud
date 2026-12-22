@@ -53,6 +53,8 @@ static std::mutex params_mtx;
 // Several threads can reload at once (one notifier per VkInstance, keybinds, instance
 // creation), and every reload rewrites HUDElements, the presets and the logger.
 static std::mutex parse_mtx;
+static std::mutex logger_mtx;
+static std::shared_ptr<Logger> current_logger;
 std::unique_ptr<GPUS> gpus = nullptr;
 std::shared_ptr<fpsLimiter> fps_limiter;
 
@@ -963,6 +965,22 @@ static std::string verify_pci_dev(std::string pci_dev) {
    return ss.str();
 }
 
+std::shared_ptr<Logger> get_logger() {
+   std::lock_guard lock(logger_mtx);
+   return current_logger;
+}
+
+static void replace_logger(const overlay_params& params) {
+   auto next = std::make_shared<Logger>(params);
+   if (auto previous = get_logger()) {
+      if (previous->is_active())
+         SPDLOG_DEBUG("Stopped logging because config reloaded");
+      previous->retire();
+   }
+   std::lock_guard lock(logger_mtx);
+   current_logger = std::move(next);
+}
+
 void
 parse_overlay_config(struct overlay_params *params,
                   const char *env, bool use_existing_preset)
@@ -1174,11 +1192,7 @@ parse_overlay_config(struct overlay_params *params,
    else
       HUDElements.text_column = 1;
 
-   if(logger && logger->is_active()){
-      SPDLOG_DEBUG("Stopped logging because config reloaded");
-      logger->stop_logging();
-   }
-   logger = std::make_unique<Logger>(params);
+   replace_logger(*params);
 #ifdef MANGOAPP
    {
       extern bool new_frame;

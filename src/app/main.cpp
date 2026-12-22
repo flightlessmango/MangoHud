@@ -268,20 +268,22 @@ static void ctrl_thread(){
         const struct mangoapp_ctrl_msgid1_v1 *mangoapp_ctrl_v1 = (const struct mangoapp_ctrl_msgid1_v1*) ctrl_msg;
         memset(ctrl_msg, 0, sizeof(ctrl_msg));
         msgrcv(msgid, (void *) ctrl_msg, sizeof(ctrl_msg), ctrl_msg_type, 0);
+        auto logger = get_logger();
         switch (mangoapp_ctrl_v1->log_session) {
             case 0:
                 // Keep as-is
                 break;
             case 1:
-                if (!logger->is_active())
+                if (logger && !logger->is_active())
                     logger->start_logging();
                 break;
             case 2:
-                if (logger->is_active())
+                if (logger && logger->is_active())
                     logger->stop_logging();
                 break;
             case 3:
-                logger->is_active() ? logger->stop_logging() : logger->start_logging();
+                if (logger)
+                    logger->is_active() ? logger->stop_logging() : logger->start_logging();
                 break;
         }
         switch (mangoapp_ctrl_v1->reload_config) {
@@ -372,8 +374,9 @@ static void msg_read_thread(){
 
                 if (msg_bytes > offsetof(struct mangoapp_msg_v1, visible_frametime_ns)){
                     auto real_params = get_params();
+                    auto logger = get_logger();
                     bool should_new_frame = false;
-                    if (mangoapp_v1->visible_frametime_ns != ~(0lu) && (!real_params->no_display || logger->is_active())) {
+                    if (mangoapp_v1->visible_frametime_ns != ~(0lu) && (!real_params->no_display || (logger && logger->is_active()))) {
                         update_hud_info_with_frametime(sw_stats, params, vendorID, mangoapp_v1->visible_frametime_ns);
                         should_new_frame = true;
                     }
@@ -583,7 +586,6 @@ int main(int, char**)
     std::thread(msg_read_thread).detach();
     std::thread(ctrl_thread).detach();
     const bool key_events = init_key_events();
-    if (!logger) logger = std::make_unique<Logger>(&params);
     if (!g_x_dead.load()) {
         Atom noFocusAtom = XInternAtom(x11_display, "GAMESCOPE_NO_FOCUS", False);
         uint32_t value = 1;

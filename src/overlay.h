@@ -81,7 +81,6 @@ struct swapchain_stats {
 struct benchmark_stats {
    float total;
    std::vector<float> fps_data;
-   std::vector<std::pair<std::string, float>> percentile_data;
 };
 
 struct LOAD_DATA {

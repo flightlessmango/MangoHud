@@ -30,8 +30,9 @@ void check_keybinds(struct overlay_params& params, const char* keymap){
    last_check = now;
 
    const auto keyPressDelay = 400ms;
+   auto logger = get_logger();
 
-   if (elapsedF2 >= keyPressDelay &&
+   if (logger && elapsedF2 >= keyPressDelay &&
        keys_are_pressed(real_params->toggle_logging, keymap)) {
       last_f2_press = now;
       if (logger->is_active()) {
@@ -76,13 +77,15 @@ void check_keybinds(struct overlay_params& params, const char* keymap){
    if (real_params->permit_upload && elapsedUpload >= keyPressDelay &&
        keys_are_pressed(real_params->upload_log, keymap)) {
       last_upload_press = now;
-      logger->upload_last_log();
+      if (auto logger = get_logger())
+         logger->upload_last_log();
    }
 
    if (real_params->permit_upload && elapsedUpload >= keyPressDelay &&
        keys_are_pressed(real_params->upload_logs, keymap)) {
       last_upload_press = now;
-      logger->upload_last_logs();
+      if (auto logger = get_logger())
+         logger->upload_last_logs();
    }
 
    if (elapsedF12 >= keyPressDelay &&
