@@ -65,4 +65,6 @@ public:
         }
         cond_var.notify_one();
     }
+
+    bool is_apu(); // queries the backend (e.g. xe iGPU)
 };
