@@ -214,6 +214,8 @@ uninstall() {
     $SU_CMD rm -fv "/usr/share/vulkan/implicit_layer.d/MangoHud.x86_64.json"
     $SU_CMD rm -fv "/usr/share/vulkan/implicit_layer.d/MangoHud-next.x86.json"
     $SU_CMD rm -fv "/usr/share/vulkan/implicit_layer.d/MangoHud-next.x86_64.json"
+    $SU_CMD rm -fv "/usr/share/applications/mangohudctl.desktop"
+    $SU_CMD rm -fv "/usr/share/applications/mangohudctl-next.desktop"
     $SU_CMD rm -fv "/usr/bin/mangohud"
     $SU_CMD rm -fv "/usr/bin/mangohud-next"
     $SU_CMD rm -fv "/usr/bin/mangohud-server"
@@ -267,6 +269,8 @@ install() {
     $SU_CMD /usr/bin/install -Dvm644 ./build/release/usr/share/vulkan/implicit_layer.d/MangoHud.x86.json /usr/share/vulkan/implicit_layer.d/MangoHud.x86.json
     $SU_CMD /usr/bin/install -Dvm644 ./build/release/usr/share/vulkan/implicit_layer.d/MangoHud-next.x86_64.json /usr/share/vulkan/implicit_layer.d/MangoHud-next.x86_64.json
     $SU_CMD /usr/bin/install -Dvm644 ./build/release/usr/share/vulkan/implicit_layer.d/MangoHud-next.x86.json /usr/share/vulkan/implicit_layer.d/MangoHud-next.x86.json
+    $SU_CMD /usr/bin/install -Dvm644 ./build/release/usr/share/applications/mangohudctl-next.desktop /usr/share/applications/mangohudctl-next.desktop
+    $SU_CMD /usr/bin/install -Dvm644 ./build/release/usr/share/applications/mangohudctl.desktop /usr/share/applications/mangohudctl.desktop
     $SU_CMD /usr/bin/install -Dvm644 ./build/release/usr/share/man/man1/mangohud.1 /usr/share/man/man1/mangohud.1
     $SU_CMD /usr/bin/install -Dvm644 ./build/release/usr/share/doc/mangohud/MangoHud.conf.example /usr/share/doc/mangohud/MangoHud.conf.example
     $SU_CMD /usr/bin/install -vm755  ./build/release/usr/bin/mangohud /usr/bin/mangohud
