@@ -10,6 +10,11 @@ permissions:
   contents: read
 
 jobs:
+  check-merge:
+    uses: ./.github/workflows/check-merge.yml
+    permissions:
+      pull-requests: read
+
   prepare-image:
     if: ${{ vars.ACT != 'true' }}
     uses: ./.github/workflows/ci-image.yml
@@ -18,8 +23,11 @@ jobs:
       packages: write
 
   select-runner:
-    needs: prepare-image
-    if: ${{ !cancelled() && (needs.prepare-image.result == 'success' || needs.prepare-image.result == 'skipped') }}
+    needs: [prepare-image, check-merge]
+    if: >-
+      ${{ !cancelled() &&
+          (needs.check-merge.outputs.merged != 'true' || needs.prepare-image.outputs.reused != 'true') &&
+          (needs.prepare-image.result == 'success' || needs.prepare-image.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:

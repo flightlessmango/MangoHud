@@ -5,6 +5,8 @@ on:
     outputs:
       image:
         value: ${{ jobs.prepare-image.outputs.image }}
+      reused:
+        value: ${{ jobs.prepare-image.outputs.reused }}
   workflow_dispatch:
 
 permissions:
@@ -20,6 +22,7 @@ jobs:
     timeout-minutes: 20
     outputs:
       image: ${{ steps.image.outputs.image }}
+      reused: ${{ steps.image.outputs.reused }}
     steps:
     - uses: actions/checkout@v7
       with:
@@ -46,6 +49,7 @@ jobs:
               jq -r '.config.Labels["org.mangohud.ci.inputs"] // empty')
             if [ "$published" = "$inputs" ]; then
               echo "Image inputs unchanged; reusing $digest"
+              echo "reused=true" >> "$GITHUB_OUTPUT"
               echo "image=${image%:*}@$digest" >> "$GITHUB_OUTPUT"
               exit 0
             fi
