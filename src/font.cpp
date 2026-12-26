@@ -17,6 +17,9 @@ void create_fonts(ImFontAtlas* font_atlas, const overlay_params& params, swapcha
    if (font_size < FLT_EPSILON)
       font_size = 24;
 
+   // ImGui 1.92+ only picks up the default font size once, keep it in sync on reloads
+   ImGui::GetStyle().FontSizeBase = font_size;
+
    float font_size_text = params.font_size_text;
    if (font_size_text < FLT_EPSILON)
       font_size_text = font_size;
