@@ -240,20 +240,6 @@ sudo zypper in mangohud mangohud-32bit
 
 Leap doesn't seem to have the 32bit package.
 
-Leap 15.2
-
-```
-sudo zypper addrepo -f https://download.opensuse.org/repositories/games:tools/openSUSE_Leap_15.2/games:tools.repo
-sudo zypper install mangohud
-```
-
-Leap 15.3
-
-```
-sudo zypper addrepo -f https://download.opensuse.org/repositories/games:tools/openSUSE_Leap_15.3/games:tools.repo
-sudo zypper install mangohud
-```
-
 ### Flatpak
 
 If you are using Flatpaks, you will have to add the [Flathub repository](https://flatpak.org/setup/) for your specific distribution, and then, to install it, execute:
