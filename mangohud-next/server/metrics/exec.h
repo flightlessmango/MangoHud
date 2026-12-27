@@ -78,6 +78,17 @@ public:
              "done; "
              "printf %s \"$out\""},
             {"WINE_VERSION",
+             "tool_paths=$(tr '\\0' '\\n' < /proc/{pid}/environ 2>/dev/null | "
+             "sed -n 's/^STEAM_COMPAT_TOOL_PATHS=//p'); "
+             "while [ -n \"$tool_paths\" ]; do "
+             "tool=${tool_paths%%:*}; "
+             "case \"$tool_paths\" in *:*) tool_paths=${tool_paths#*:} ;; *) tool_paths= ;; esac; "
+             "if [ -r \"$tool/toolmanifest.vdf\" ] && [ -r \"$tool/version\" ] && "
+             "grep -q '\"compatmanager_layer_name\"[[:space:]]*\"proton\"' \"$tool/toolmanifest.vdf\"; then "
+             "version=$(awk 'NF >= 2 { print $2; exit }' \"$tool/version\"); "
+             "case \"$version\" in proton-*) version=\"Proton ${version#proton-}\" ;; ?*) version=\"Proton $version\" ;; *) version= ;; esac; "
+             "if [ -n \"$version\" ]; then printf %s \"$version\"; exit 0; fi; "
+             "fi; done; "
              "exe=$(readlink /proc/{pid}/exe 2>/dev/null); "
              "case \"${exe##*/}\" in wine-preloader|wine64-preloader) ;; *) exit 0 ;; esac; "
              "version_file=; "
