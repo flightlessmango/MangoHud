@@ -28,6 +28,10 @@ void create_fonts(ImFontAtlas* font_atlas, const overlay_params& params, swapcha
    if (font_size_secondary > font_size || font_size_secondary < FLT_EPSILON)
       font_size_secondary = font_size;
 
+   float font_size_small = params.font_size_small;
+   if (font_size_small > font_size || font_size_small < FLT_EPSILON)
+      font_size_small = font_size;
+
    static const ImWchar default_range[] =
    {
       0x0020, 0x00FF, // Basic Latin + Latin Supplement
@@ -86,8 +90,8 @@ void create_fonts(ImFontAtlas* font_atlas, const overlay_params& params, swapcha
       if (params.no_small_font)
          stats.font_small = font_atlas->Fonts[0];
       else {
-         stats.font_small = font_atlas->AddFontFromFileTTF(params.font_file.c_str(), font_size * 0.55f, nullptr, default_range);
-         font_atlas->AddFontFromMemoryCompressedBase85TTF(forkawesome_compressed_data_base85, font_size * 0.55f, &config, icon_ranges);
+         stats.font_small = font_atlas->AddFontFromFileTTF(params.font_file.c_str(), font_size_small, nullptr, default_range);
+         font_atlas->AddFontFromMemoryCompressedBase85TTF(forkawesome_compressed_data_base85, font_size_small, &config, icon_ranges);
       }
       if (secondary_same_size) {
          stats.font_secondary = font_atlas->Fonts[0];
@@ -102,8 +106,8 @@ void create_fonts(ImFontAtlas* font_atlas, const overlay_params& params, swapcha
       if (params.no_small_font)
          stats.font_small = font_atlas->Fonts[0];
       else {
-         stats.font_small = font_atlas->AddFontFromMemoryCompressedBase85TTF(ttf_compressed_base85, font_size * 0.55f, nullptr, default_range);
-         font_atlas->AddFontFromMemoryCompressedBase85TTF(forkawesome_compressed_data_base85, font_size * 0.55f, &config, icon_ranges);
+         stats.font_small = font_atlas->AddFontFromMemoryCompressedBase85TTF(ttf_compressed_base85, font_size_small, nullptr, default_range);
+         font_atlas->AddFontFromMemoryCompressedBase85TTF(forkawesome_compressed_data_base85, font_size_small, &config, icon_ranges);
       }
       if (secondary_same_size) {
          stats.font_secondary = font_atlas->Fonts[0];
