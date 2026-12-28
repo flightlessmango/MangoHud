@@ -99,8 +99,6 @@ void NVIDIA::get_instant_metrics_nvml(struct gpu_metrics *metrics, struct overla
             const auto logger = get_logger();
             const bool log_active = logger && logger->is_active();
 
-            nvml_get_process_info();
-
             if (params->enabled[OVERLAY_PARAM_ENABLED_gpu_temp] || log_active) {
                 unsigned int temp = 0;
                 if (nvml->nvmlDeviceGetTemperature(device, NVML_TEMPERATURE_GPU, &temp) != NVML_SUCCESS)
@@ -116,8 +114,10 @@ void NVIDIA::get_instant_metrics_nvml(struct gpu_metrics *metrics, struct overla
                 cached_slow_metrics.sys_vram_used = nvml_memory.used / (1024.f * 1024.f * 1024.f);
             }
 
-            if (params->enabled[OVERLAY_PARAM_ENABLED_proc_vram])
+            if (params->enabled[OVERLAY_PARAM_ENABLED_proc_vram]) {
+                nvml_get_process_info();
                 cached_slow_metrics.proc_vram_used = get_proc_vram() / (1024.f * 1024.f * 1024.f);
+            }
 
             if (params->enabled[OVERLAY_PARAM_ENABLED_gpu_core_clock] || log_active) {
                 unsigned int core_clock = 0;
