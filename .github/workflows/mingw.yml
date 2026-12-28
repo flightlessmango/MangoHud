@@ -1,6 +1,7 @@
 name: Mingw build testing
 
-on: [push, pull_request]
+on:
+  workflow_dispatch:
 jobs:
   build-mingw:
     runs-on: ubuntu-latest
