@@ -43,7 +43,7 @@ public:
     GPU(const std::string& drm_node, const std::string& pci_dev,
         uint16_t vendor_id, uint16_t device_id, const std::string& thread_name);
 
-    virtual ~GPU();
+    virtual ~GPU() = default;
 
     void add_pid(pid_t pid);
     void print_metrics();

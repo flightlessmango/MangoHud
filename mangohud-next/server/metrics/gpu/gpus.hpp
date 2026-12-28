@@ -20,5 +20,10 @@ private:
 
 public:
     GPUS();
+    ~GPUS() {
+        for (const auto& gpu : available_gpus)
+            gpu->stop_polling();
+    }
+
     std::vector<std::shared_ptr<GPU>> available() const;
 };

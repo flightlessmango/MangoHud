@@ -202,10 +202,6 @@ GPU::GPU(
     name(gpu_name(vendor_id, device_id, drm_node)),
     worker_thread_name(thread_name) {}
 
-GPU::~GPU() {
-    stop_polling();
-}
-
 void GPU::add_pid(pid_t pid) {
     {
         std::unique_lock lock(process_metrics_mutex);
