@@ -299,6 +299,15 @@ void GPU::request_polling() {
     start_thread_worker();
 }
 
+void GPU::request_process_vram() {
+    last_process_vram_request = std::chrono::steady_clock::now();
+}
+
+bool GPU::process_vram_requested() const {
+    // Long enough to cover a client that polls get_clients every few seconds.
+    return std::chrono::steady_clock::now() - last_process_vram_request.load() < 10s;
+}
+
 void GPU::stop_polling() {
     std::lock_guard lock(worker_mutex);
     if (!worker_thread.joinable())

@@ -53,6 +53,9 @@ public:
     void stop_polling_if_idle(std::chrono::steady_clock::time_point now,
                               std::chrono::nanoseconds idle_timeout);
     bool polling_active() const;
+    // The per-process VRAM list is costly to query on some drivers, so it is
+    // only collected while something reads PROCESS_VRAM_USED.
+    void request_process_vram();
 
     virtual gpu_metrics_system_t get_system_metrics();
     virtual std::map<pid_t, gpu_metrics_process_t> get_process_metrics();
@@ -66,11 +69,13 @@ protected:
     const std::string worker_thread_name;
     mutable std::mutex worker_mutex;
     std::chrono::time_point<std::chrono::steady_clock> last_poll_request;
+    std::atomic<std::chrono::steady_clock::time_point> last_process_vram_request = {};
 
     std::chrono::time_point<std::chrono::steady_clock> previous_time;
     std::chrono::nanoseconds delta_time_ns;
 
     virtual void pre_poll_overrides() {}
+    bool process_vram_requested() const;
     void poll();
     void check_pids_existence();
 
