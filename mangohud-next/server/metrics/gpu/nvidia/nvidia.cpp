@@ -172,5 +172,7 @@ void Nvidia::pre_poll_overrides() {
     if (nvml->nvmlDeviceGetFanSpeed(device, &value) == NVML_SUCCESS)
         slow_metrics.fan_speed = value;
 
-    processes = get_processes();
+    processes.clear();
+    if (process_vram_requested())
+        processes = get_processes();
 }

@@ -448,6 +448,9 @@ std::string Metrics::system_json_snapshot() {
 }
 
 std::string Metrics::clients_json_snapshot() {
+    for (const auto& gpu : gpus.available())
+        gpu->request_process_vram();
+
     std::shared_lock lock(m);
 
     std::vector<const MetricTable::value_type*> client_entries;
@@ -509,8 +512,11 @@ Metric Metrics::get(const MetricRef& ref, const Client& client)
     size_t gpu_index = 0;
     if (ref.b != "NAME" && parse_gpu_index(group.c_str(), gpu_index)) {
         auto available_gpus = gpus.available();
-        if (gpu_index < available_gpus.size())
+        if (gpu_index < available_gpus.size()) {
+            if (ref.b == "PROCESS_VRAM_USED")
+                available_gpus[gpu_index]->request_process_vram();
             available_gpus[gpu_index]->request_polling();
+        }
     }
 
     std::shared_lock lock(m);
