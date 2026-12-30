@@ -7,6 +7,7 @@
 #include <filesystem>
 
 #include "config.h"
+#include "metrics/metrics.h"
 #include "common/table_structs.h"
 #include "string_utils.h"
 #include "IconsForkAwesome.h"
@@ -83,20 +84,34 @@ static bool validate_table(const YAML::Node& table) {
     return true;
 }
 
+static YAML::Node config_windows(const YAML::Node& doc) {
+    if (const auto windows = doc["windows"])
+        return windows;
+    if (const auto hud = doc["hud"]; hud && hud.IsMap())
+        return hud["windows"];
+    return YAML::Node(YAML::NodeType::Undefined);
+}
+
 static bool validate_yaml(const YAML::Node& doc) {
-    const auto hud = doc["hud"];
-    if (hud) {
-        const auto windows = hud["windows"];
+    const auto windows = config_windows(doc);
+    if (const auto hud = doc["hud"]) {
+        if (doc["windows"]) {
+            SPDLOG_ERROR("config must define either windows or hud.windows");
+            return false;
+        }
         if (!windows) {
             SPDLOG_ERROR("invalid config: hud.windows missing");
             return false;
         }
+    }
+
+    if (windows) {
         if (!windows.IsSequence()) {
-            SPDLOG_ERROR("hud.windows is not a list");
+            SPDLOG_ERROR("windows is not a list");
             return false;
         }
         if (windows.size() == 0) {
-            SPDLOG_ERROR("hud.windows must contain at least one window");
+            SPDLOG_ERROR("windows must contain at least one window");
             return false;
         }
 
@@ -142,7 +157,7 @@ static bool validate_yaml(const YAML::Node& doc) {
     return validate_table(doc["hud_table"]);
 }
 
-static MetricRef parse_value(const YAML::Node& v) {
+static MetricRef parse_metric_ref(const YAML::Node& v) {
     if (!v) throw std::runtime_error("missing value");
 
     if (v.IsScalar())
@@ -152,12 +167,27 @@ static MetricRef parse_value(const YAML::Node& v) {
         if (v.size() == 2)
             return { v[0].as<std::string>(), v[1].as<std::string>() };
 
-        if (v.size() == 3)
-            return { v[0].as<std::string>() + std::to_string(v[1].as<int>()),
-                     v[2].as<std::string>() };
+        if (v.size() == 3) {
+            const auto group = v[0].as<std::string>();
+            if (group == "GPU" && v[1].IsScalar() && v[1].Scalar() == "ACTIVE")
+                return {"GPU_ACTIVE", v[2].as<std::string>()};
+            const int index = v[1].as<int>();
+            if (group == "GPU" && (index < 0 || index > 9))
+                throw std::runtime_error("GPU index must be between 0 and 9 or ACTIVE");
+            return {group + std::to_string(index), v[2].as<std::string>()};
+        }
     }
 
     throw std::runtime_error("value must be scalar or sequence");
+}
+
+static MetricRef parse_value(const YAML::Node& node) {
+    auto ref = parse_metric_ref(node);
+    if (ref.a == "GLOBAL" && ref.b == "GPU_NAME")
+        ref = {"GPU_ACTIVE", "NAME"};
+    if (!Metrics::is_known_metric(ref))
+        SPDLOG_WARN("Unknown metric reference {} at line {}", YAML::Dump(node), node.Mark().line + 1);
+    return ref;
 }
 
 static ProgressBound parse_progress_bound(const YAML::Node& v, float fallback) {
@@ -228,6 +258,32 @@ static CellStyle parse_cell_style(const YAML::Node& cell) {
             throw std::runtime_error("separator must be a boolean or string");
         if (separator.Tag() == "!" || !YAML::convert<bool>::decode(separator, style.separator))
             style.separator_text = separator.as<std::string>();
+    }
+    if (const auto border = cell["border"]) {
+        const auto set_edge = [&](const YAML::Node& node) {
+            const auto edge = node.as<std::string>();
+            if (edge == "left") style.border.set(BorderLeft);
+            else if (edge == "right") style.border.set(BorderRight);
+            else if (edge == "top") style.border.set(BorderTop);
+            else if (edge == "bottom") style.border.set(BorderBottom);
+            else throw std::runtime_error("unknown border edge: " + edge);
+        };
+        if (border.IsSequence()) {
+            for (const auto& edge : border)
+                set_edge(edge);
+        } else if (border.IsScalar()) {
+            set_edge(border);
+        } else {
+            throw std::runtime_error("border must be an edge or a list of edges");
+        }
+    }
+    if (cell["border_color"])
+        style.border_color = cell["border_color"].as<std::string>();
+    if (const auto border_thickness = cell["border_thickness"]) {
+        const float thickness = border_thickness.as<float>();
+        if (!std::isfinite(thickness))
+            throw std::runtime_error("border thickness must be finite");
+        style.border_thickness = std::max(1.0f, thickness);
     }
     if (cell["separator_color"])
         style.separator_color = cell["separator_color"].as<std::string>();
@@ -437,9 +493,8 @@ bool Config::parse_table_yaml(HudConfig& hud, YAML::Node doc) {
     const int font_size = get<int>("font_size");
     std::lock_guard lock(m);
     hud.windows.clear();
-    const auto hud_node = doc["hud"];
-    if (hud_node) {
-        for (const auto& window_node : hud_node["windows"]) {
+    if (const auto windows = config_windows(doc)) {
+        for (const auto& window_node : windows) {
             HudWindow window;
             if (window_node["background"])
                 window.background = window_node["background"].as<bool>();
@@ -495,6 +550,8 @@ void Config::parse_table(std::string file) {
         }
 
         parse_table_yaml(*hud, doc);
+        if (doc["hud"])
+            SPDLOG_WARN("hud.windows is deprecated; move windows to the top level");
         return;
 
     } catch (const YAML::BadFile& e) {

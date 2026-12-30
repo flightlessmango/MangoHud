@@ -203,11 +203,38 @@ bool PresentationTiming::check_present(
 VkResult PresentationTiming::present(
     const vkroots::VkDeviceDispatch* pDispatch, VkQueue queue, const VkPresentInfoKHR* info,
     const std::shared_ptr<swapchain_data>& sc, bool feedback, bool timing_fps) {
-    for (auto* it = static_cast<const VkBaseInStructure*>(info->pNext); it; it = it->pNext) {
-        if (it->sType != VK_STRUCTURE_TYPE_PRESENT_TIMINGS_INFO_EXT)
-            continue;
-        const auto* timings = reinterpret_cast<const VkPresentTimingsInfoEXT*>(it);
+    if (auto* timings = vkroots::FindInChainMutable<VkPresentTimingsInfoEXT>(const_cast<void*>(info->pNext))) {
+        const auto* original = timings->pTimingInfos;
+        if (!original)
+            return pDispatch->QueuePresentKHR(queue, info);
+
+        VkPresentInfoKHR present_info;
+        std::vector<VkResult> results;
+        if (info->swapchainCount > 1 && !info->pResults) {
+            results.resize(info->swapchainCount, VK_ERROR_UNKNOWN);
+            present_info = *info;
+            present_info.pResults = results.data();
+            info = &present_info;
+        }
+
+        std::vector<VkPresentTimingInfoEXT> entries;
+        for (uint32_t i = 0; i < info->swapchainCount; ++i) {
+            const auto stages = original[i].presentStageQueries;
+            if (!(stages & VK_PRESENT_STAGE_IMAGE_FIRST_PIXEL_VISIBLE_BIT_EXT) ||
+                (stages & VK_PRESENT_STAGE_IMAGE_FIRST_PIXEL_OUT_BIT_EXT))
+                continue;
+            auto swap = i == 0 ? sc : layer.get_swapchain_data(info->pSwapchains[i]);
+            if (!swap || !swap->timing.enabled || !(swap->timing.stage & VK_PRESENT_STAGE_IMAGE_FIRST_PIXEL_OUT_BIT_EXT))
+                continue;
+            if (entries.empty())
+                entries.assign(original, original + info->swapchainCount);
+            entries[i].presentStageQueries |= VK_PRESENT_STAGE_IMAGE_FIRST_PIXEL_OUT_BIT_EXT;
+        }
+        if (!entries.empty())
+            timings->pTimingInfos = entries.data();
         const auto result = pDispatch->QueuePresentKHR(queue, info);
+        if (!entries.empty())
+            timings->pTimingInfos = original;
         for (uint32_t i = 0; i < info->swapchainCount; ++i) {
             const auto stages = timings->pTimingInfos[i].presentStageQueries;
             const auto presented = info->pResults ? info->pResults[i] : result;
@@ -361,6 +388,7 @@ VkResult presentation_timing::drain() {
         --pending;
         auto collected = collected_reports.front();
         collected_reports.pop_front();
+        collected.request = request;
         if (request.application_stages)
             application_reports.push_back(collected);
         const auto& report = collected.value;
@@ -442,11 +470,16 @@ VkResult presentation_timing::get_application_results(
         const auto& report = application_reports.front();
         auto& output = properties->pPresentationTimings[i];
         auto* stages = output.pPresentStages;
+        const auto capacity = stages ? output.presentStageCount : 0;
         auto* next = output.pNext;
         output = report.value;
         output.pNext = next;
         output.pPresentStages = stages;
-        std::copy_n(report.stages.begin(), output.presentStageCount, stages);
+        output.presentStageCount = 0;
+        for (uint32_t j = 0; j < report.value.presentStageCount && output.presentStageCount < capacity; ++j) {
+            if (report.stages[j].stage & report.request.application_stages)
+                stages[output.presentStageCount++] = report.stages[j];
+        }
         application_reports.pop_front();
     }
     properties->presentationTimingCount = count;

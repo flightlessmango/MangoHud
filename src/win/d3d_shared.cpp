@@ -9,7 +9,6 @@ uint32_t vendorID;
 kiero::RenderType::Enum dx_version;
 
 void init_d3d_shared(){
-    if (!logger) logger = std::make_unique<Logger>(&params);
     vendorID = get_device_id_dxgi();
     if (cfg_inited)
         return;

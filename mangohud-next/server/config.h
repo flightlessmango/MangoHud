@@ -130,6 +130,7 @@ public:
         if (!inited || sig_changed(prev_sig, now)) {
             prev_sig = now;
             parse_table(config_path);
+            inited = true;
             return true;
         }
 
@@ -183,7 +184,7 @@ private:
         {"font_size", Spec{Int, 24}},
         {"fps_limit", Spec{Double, 0.0}},
         {"no_display", Spec{Bool, false}},
-        {"output", Spec{String, std::string("app")}},
+        {"output", Spec{String, std::string("inject")}},
         {"remember_focus", Spec{Bool, false}},
     };
 

@@ -7,6 +7,7 @@
 #include "egl.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 static void draw_text(const HudText& run, ImVec2 origin) {
@@ -97,16 +98,91 @@ static void draw_separators(const HudLayout& layout, ImVec2 origin) {
                 draw_separators(*cell.nested, origin + cell.content.Min);
             if (cell.separator_text)
                 draw_text(*cell.separator_text, origin);
-            if (!cell.separator)
-                continue;
-            const auto& line = *cell.separator;
             const auto& style = hud_cell_style(*cell.cell);
-            draw.AddLine(origin + line.Min, origin + line.Max, IM_COL32(0, 0, 0, 255),
-                         style.separator_thickness + hud_outline * 2.0f);
-            draw.AddLine(origin + line.Min, origin + line.Max,
-                         ImGui::ColorConvertFloat4ToU32(style.separator_vec),
-                         style.separator_thickness);
+            const auto draw_line = [&](const ImRect& line, ImVec4 color, float thickness,
+                                       float outline_thickness) {
+                draw.AddLine(origin + line.Min, origin + line.Max, IM_COL32(0, 0, 0, 255),
+                             outline_thickness);
+                draw.AddLine(origin + line.Min, origin + line.Max,
+                             ImGui::ColorConvertFloat4ToU32(color), thickness);
+            };
+            if (cell.separator)
+                draw_line(*cell.separator, style.separator_vec, style.separator_thickness,
+                          style.separator_thickness + hud_outline * 2.0f);
         }
+}
+
+static void draw_border_pass(const HudLayout& layout, ImVec2 origin, bool outline) {
+    auto& draw = *ImGui::GetWindowDrawList();
+    const auto scale = ImGui::GetIO().DisplayFramebufferScale;
+    constexpr std::array edges{BorderTop, BorderRight, BorderBottom, BorderLeft};
+    for (const auto& row : layout.rows)
+        for (const auto& cell : row.cells) {
+            if (cell.nested)
+                draw_border_pass(*cell.nested, origin + cell.content.Min, outline);
+            const auto& style = hud_cell_style(*cell.cell);
+            if (style.border.none())
+                continue;
+            const auto& bounds = cell.border_bounds;
+            if (bounds.GetWidth() <= 0.0f || bounds.GetHeight() <= 0.0f)
+                continue;
+            float extent = style.border[BorderTop] || style.border[BorderBottom]
+                ? bounds.GetHeight() : bounds.GetWidth();
+            if (style.border[BorderLeft] || style.border[BorderRight])
+                extent = std::min(extent, bounds.GetWidth());
+            const float thickness = std::min(style.border_thickness, extent);
+            const float inset = thickness * 0.5f;
+            const float left = bounds.Min.x + (style.border[BorderLeft] ? inset : 0.0f);
+            const float right = bounds.Max.x - (style.border[BorderRight] ? inset : 0.0f);
+            const float top = bounds.Min.y + (style.border[BorderTop] ? inset : 0.0f);
+            const float bottom = bounds.Max.y - (style.border[BorderBottom] ? inset : 0.0f);
+            const std::array corners{origin + ImVec2(left, top), origin + ImVec2(right, top),
+                                     origin + ImVec2(right, bottom), origin + ImVec2(left, bottom)};
+            int first = 0;
+            for (int i = 0; i < 4; i++) {
+                if (style.border[edges[i]] && !style.border[edges[(i + 3) % 4]]) {
+                    first = i;
+                    break;
+                }
+            }
+            const auto color = outline ? IM_COL32(0, 0, 0, 255)
+                                       : ImGui::ColorConvertFloat4ToU32(style.border_vec);
+            const float stroke_width = outline ? std::min(thickness + hud_outline * 2.0f, extent)
+                                               : thickness;
+            std::array<ImVec2, 5> points;
+            int count = 0;
+            const auto flush = [&]() {
+                if (count > 1) {
+                    const bool closed = points[0] == points[count - 1];
+                    draw.AddPolyline(points.data(), count - int(closed), color,
+                                     closed ? ImDrawFlags_Closed : ImDrawFlags_None, stroke_width);
+                }
+                count = 0;
+            };
+            ImRect clip(origin + bounds.Min, origin + bounds.Max);
+            clip.Min = {std::floor(clip.Min.x * scale.x) / scale.x,
+                        std::floor(clip.Min.y * scale.y) / scale.y};
+            clip.Max = {std::ceil(clip.Max.x * scale.x) / scale.x,
+                        std::ceil(clip.Max.y * scale.y) / scale.y};
+            draw.PushClipRect(clip.Min, clip.Max, true);
+            for (int j = 0; j < 4; j++) {
+                const int i = (first + j) % 4;
+                if (!style.border[edges[i]]) {
+                    flush();
+                    continue;
+                }
+                if (!count)
+                    points[count++] = corners[i];
+                points[count++] = corners[(i + 1) % 4];
+            }
+            flush();
+            draw.PopClipRect();
+        }
+}
+
+static void draw_borders(const HudLayout& layout, ImVec2 origin) {
+    draw_border_pass(layout, origin, true);
+    draw_border_pass(layout, origin, false);
 }
 
 static void fill_background(ImRect bounds, const ImRect& clip, ImVec4 color) {
@@ -244,6 +320,7 @@ bool ImGuiCtx::draw(uint32_t w, uint32_t h, Resolution& size, BufferSet* buf, Ba
         draw_backgrounds(layout, {}, background, ImRect({}, layout.size));
         draw_content(layout, origin);
         draw_separators(layout, origin);
+        draw_borders(layout, origin);
         ImGui::End();
         ImGui::PopStyleVar(2);
 

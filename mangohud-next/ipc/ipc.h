@@ -56,6 +56,7 @@ private:
     static int on_preflight(sd_bus_message* m, void* userdata, sd_bus_error* ret_error);
     static int on_request_fd(sd_bus_message *m, void *userdata, sd_bus_error*);
     static int on_get_clients(sd_bus_message *m, void *userdata, sd_bus_error*);
+    static int on_get_metrics(sd_bus_message *m, void *userdata, sd_bus_error*);
     static int on_get_system(sd_bus_message *m, void *userdata, sd_bus_error*);
     static int on_set_option(sd_bus_message *m, void *userdata, sd_bus_error*);
     static int on_hide_hud(sd_bus_message *m, void *userdata, sd_bus_error*);

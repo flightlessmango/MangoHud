@@ -84,6 +84,7 @@ class NVIDIA {
         };
 
         void resume() {
+            std::lock_guard<std::mutex> lock(metrics_mutex);
             paused = false;
             cond_var.notify_one();
         }

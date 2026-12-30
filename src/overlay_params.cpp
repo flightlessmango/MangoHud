@@ -50,6 +50,11 @@ std::condition_variable config_cv;
 bool config_ready = false;
 static std::shared_ptr<overlay_params> g_params;
 static std::mutex params_mtx;
+// Several threads can reload at once (one notifier per VkInstance, keybinds, instance
+// creation), and every reload rewrites HUDElements, the presets and the logger.
+static std::mutex parse_mtx;
+static std::mutex logger_mtx;
+static std::shared_ptr<Logger> current_logger;
 std::unique_ptr<GPUS> gpus = nullptr;
 std::shared_ptr<fpsLimiter> fps_limiter;
 
@@ -599,6 +604,7 @@ parse_ftrace(const char *str) {
 #define parse_log_interval(s) parse_unsigned(s)
 #define parse_font_size(s) parse_float(s)
 #define parse_font_size_secondary(s) parse_float(s)
+#define parse_font_size_small(s) parse_float(s)
 #define parse_font_size_text(s) parse_float(s)
 #define parse_font_scale(s) parse_float(s)
 #define parse_background_alpha(s) parse_float(s)
@@ -960,10 +966,27 @@ static std::string verify_pci_dev(std::string pci_dev) {
    return ss.str();
 }
 
+std::shared_ptr<Logger> get_logger() {
+   std::lock_guard lock(logger_mtx);
+   return current_logger;
+}
+
+static void replace_logger(const overlay_params& params) {
+   auto next = std::make_shared<Logger>(params);
+   if (auto previous = get_logger()) {
+      if (previous->is_active())
+         SPDLOG_DEBUG("Stopped logging because config reloaded");
+      previous->retire();
+   }
+   std::lock_guard lock(logger_mtx);
+   current_logger = std::move(next);
+}
+
 void
 parse_overlay_config(struct overlay_params *params,
                   const char *env, bool use_existing_preset)
 {
+   std::lock_guard<std::mutex> parse_lock(parse_mtx);
    SPDLOG_DEBUG("Version: {}", MANGOHUD_VERSION);
    std::vector<int> default_preset = {-1, 0, 1, 2, 3, 4};
    auto preset = std::move(params->preset);
@@ -1112,6 +1135,9 @@ parse_overlay_config(struct overlay_params *params,
       params->font_size_secondary = params->font_size * coeff;
    }
 
+   if (!params->font_size_small)
+      params->font_size_small = params->font_size * 0.55f;
+
    params->font_params_hash = get_hash(params->font_size,
                                  params->font_size_text,
                                  params->no_small_font,
@@ -1119,7 +1145,8 @@ parse_overlay_config(struct overlay_params *params,
                                  params->font_file_text,
                                  params->font_glyph_ranges,
                                  params->font_scale,
-                                 params->font_size_secondary
+                                 params->font_size_secondary,
+                                 params->font_size_small
                                 );
 
    // check if user specified an env for fps limiter instead
@@ -1170,11 +1197,7 @@ parse_overlay_config(struct overlay_params *params,
    else
       HUDElements.text_column = 1;
 
-   if(logger && logger->is_active()){
-      SPDLOG_DEBUG("Stopped logging because config reloaded");
-      logger->stop_logging();
-   }
-   logger = std::make_unique<Logger>(params);
+   replace_logger(*params);
 #ifdef MANGOAPP
    {
       extern bool new_frame;

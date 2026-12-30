@@ -1,6 +1,7 @@
 #pragma once
 #include "work_signal.h"
 #include <algorithm>
+#include <atomic>
 #include "../render/colors.h"
 #include <cstdint>
 #include <chrono>
@@ -168,7 +169,6 @@ public:
     std::string name;
     std::string pEngineName;
     std::string vulkanDriver;
-    std::string gpuName;
     uint32_t resolutionWidth = 0;
     uint32_t resolutionHeight = 0;
     HDR hdr;
@@ -176,7 +176,7 @@ public:
     std::vector<std::string> focused_seats;
     bool x11_focused = false;
     std::string wayland_display;
-    OutputMode output_mode = OutputMode::App;
+    OutputMode output_mode = OutputMode::Inject;
     std::unique_ptr<Renderer> renderer;
     std::shared_ptr<Wayland> wayland;
     IPCServer* ipc;
@@ -189,6 +189,13 @@ public:
     std::atomic<bool> stop {false};
 
     Client(pid_t pid_, IPCServer* ipc_, MangoHudServer* server_, sd_bus* bus_);
+
+    std::string active_gpu() const {
+        const int idx = active_gpu_index.load(std::memory_order_relaxed);
+        if (idx < 0 || idx > 9)
+            return {};
+        return "GPU" + std::to_string(idx);
+    }
 
     bool focused() const {
         return x11_focused || !focused_seats.empty();
@@ -203,7 +210,7 @@ public:
 
     void init(std::shared_ptr<Client>& shared);
     void send_dmabuf(const std::vector<BufferSet>& buffers, uint32_t width, uint32_t height,
-                     ExportMethod method, uint64_t generation);
+                     ExportMethod method, uint64_t generation, int64_t render_minor);
     void send_config();
     static int on_connect(sd_bus_message* m, void* userdata, sd_bus_error* ret_error);
     void set_dead();
@@ -213,6 +220,10 @@ public:
     ~Client();
 
 private:
+    int64_t app_render_minor = -1;
+    std::atomic<int> active_gpu_index{-1};
+    void update_active_gpu(int64_t minor);
+
     std::thread thread;
     sd_bus_slot* handshake_slot = nullptr;
     sd_bus_slot* frame_samples_slot = nullptr;
@@ -228,7 +239,7 @@ private:
 
     void dbus_thread();
     void send_dmabuf_ipc(const std::vector<BufferSet>& buffers, uint32_t width, uint32_t height,
-                         ExportMethod method, uint64_t generation);
+                         ExportMethod method, uint64_t generation, int64_t render_minor);
     void send_dmabuf_wayland(const std::vector<BufferSet>& buffers, uint32_t width, uint32_t height,
                              ExportMethod method);
     std::shared_ptr<Wayland> ensure_wayland();

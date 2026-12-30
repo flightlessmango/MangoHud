@@ -46,12 +46,17 @@ IPCClient::ClientInfo IPCClient::get_client_info() const {
 }
 
 void IPCClient::start(int image_count) {
+    if (started.load(std::memory_order_acquire))
+        return;
+
+    std::lock_guard lock(thread_mtx);
     if (thread.joinable())
         return;
 
     quit.store(false);
     buffer_size = image_count;
     thread = std::thread([this] { bus_thread(); });
+    started.store(true, std::memory_order_release);
 }
 
 int IPCClient::on_config(sd_bus_message* m, void* userdata, sd_bus_error*) {
@@ -103,8 +108,9 @@ int IPCClient::on_dmabuf(sd_bus_message* m, void* userdata, sd_bus_error*) {
 
     int r = sd_bus_message_read(
         m,
-        "ttuuutttuu",
+        "txtuuutttuu",
         &fdinfo.generation,
+        &fdinfo.render_minor,
         &fdinfo.modifier,
         &fdinfo.dmabuf_offset,
         &fdinfo.stride,
@@ -358,8 +364,10 @@ void IPCClient::bus_thread() {
 }
 
 void IPCClient::stop() {
+    std::lock_guard lock(thread_mtx);
     quit.store(true);
     if (thread.joinable()) thread.join();
+    started.store(false, std::memory_order_release);
 }
 
 bool IPCClient::on_connect() {
@@ -378,14 +386,13 @@ bool IPCClient::on_connect() {
 
         r = sd_bus_message_append(
             msg,
-            "tsxiisssbb",
+            "tsxiissbb",
             abi_hash,
             info.engineName.c_str(),
-            info.renderMinor,
+            render_minor.load(std::memory_order_relaxed),
             (buffer_size),
             raw_api,
             info.vulkanDriver.c_str(),
-            info.gpuName.c_str(),
             waylandDisplay.c_str(),
             static_cast<int>(gamescopeSession),
             static_cast<int>(waylandSurface)
@@ -508,10 +515,11 @@ int IPCClient::push_queue() {
         }
 
         // TODO: Separate focus and HDR status updates from frame samples to keep frame messages lightweight.
-        r = sd_bus_message_append(m, "bii", static_cast<int>(x11_focused.load()),
-                                  static_cast<int32_t>(hdr_status.load()), anti_lag_status.load());
+        r = sd_bus_message_append(m, "biix", static_cast<int>(x11_focused.load()),
+                                  static_cast<int32_t>(hdr_status.load()), anti_lag_status.load(),
+                                  render_minor.load(std::memory_order_relaxed));
         if (r < 0) {
-            SPDLOG_ERROR("push_queue: append focus and HDR status {} ({})", r, strerror(-r));
+            SPDLOG_ERROR("push_queue: append client state {} ({})", r, strerror(-r));
             sd_bus_message_unref(m);
             return r;
         }

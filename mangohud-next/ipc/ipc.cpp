@@ -248,6 +248,13 @@ int IPCServer::on_get_clients(sd_bus_message *m, void *userdata, sd_bus_error *)
     return sd_bus_reply_method_return(m, "s", json.c_str());
 }
 
+int IPCServer::on_get_metrics(sd_bus_message *m, void *userdata, sd_bus_error *) {
+    auto *self = static_cast<IPCServer *>(userdata);
+    self->record_server_request();
+    const auto& json = Metrics::metrics_json_catalog();
+    return sd_bus_reply_method_return(m, "s", json.c_str());
+}
+
 int IPCServer::on_get_system(sd_bus_message *m, void *userdata, sd_bus_error *) {
     auto *self = static_cast<IPCServer *>(userdata);
     self->record_server_request();
@@ -304,6 +311,7 @@ void IPCServer::dbus_thread() {
         SD_BUS_METHOD("request_fd", "", "h", IPCServer::on_request_fd, SD_BUS_VTABLE_UNPRIVILEGED),
         SD_BUS_METHOD("preflight", "s", "bt", IPCServer::on_preflight, SD_BUS_VTABLE_UNPRIVILEGED),
         SD_BUS_METHOD("get_clients", "", "s", IPCServer::on_get_clients, SD_BUS_VTABLE_UNPRIVILEGED),
+        SD_BUS_METHOD("get_metrics", "", "s", IPCServer::on_get_metrics, SD_BUS_VTABLE_UNPRIVILEGED),
         SD_BUS_METHOD("get_system", "", "s", IPCServer::on_get_system, SD_BUS_VTABLE_UNPRIVILEGED),
         SD_BUS_METHOD("set_option", "ss", "", IPCServer::on_set_option, SD_BUS_VTABLE_UNPRIVILEGED),
         SD_BUS_METHOD("hide_hud", "b", "", IPCServer::on_hide_hud, SD_BUS_VTABLE_UNPRIVILEGED),

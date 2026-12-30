@@ -55,6 +55,7 @@ struct swapchain_data {
     std::shared_ptr<const vkroots::VkDeviceDispatch> d;
     VkFormat format = VK_FORMAT_UNDEFINED;
     VkExtent2D extent{};
+    int64_t render_minor = -1;
     VkColorSpaceKHR colorspace;
 
     std::vector<VkImage> images;
@@ -181,12 +182,13 @@ public:
         std::abort();
     }
 
-    VkResult create_swapchain_data(VkSwapchainKHR* pSwapchain, const VkSwapchainCreateInfoKHR* pCreateInfo, const vkroots::VkDeviceDispatch* pDispatch) {
+    VkResult create_swapchain_data(VkSwapchainKHR* pSwapchain, const VkSwapchainCreateInfoKHR* pCreateInfo, const vkroots::VkDeviceDispatch* pDispatch, int64_t render_minor) {
         auto d = std::make_shared<const vkroots::VkDeviceDispatch>(*pDispatch);
         auto sc = std::make_shared<swapchain_data>(d);
 
         sc->format = pCreateInfo->imageFormat;
         sc->extent = pCreateInfo->imageExtent;
+        sc->render_minor = render_minor;
         sc->colorspace = pCreateInfo->imageColorSpace;
         sc->vk_surface = pCreateInfo->surface;
 

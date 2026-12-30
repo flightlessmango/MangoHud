@@ -34,6 +34,7 @@ public:
         spdlog::cfg::load_env_levels();
         if (const char* level = std::getenv("MANGOHUD_LOG_LEVEL"))
             spdlog::cfg::helpers::load_levels(level);
+        Metrics::metric_catalog();
         config  = std::make_shared<Config>();
         config->maybe_reload_config();
         ipc     = std::make_unique<IPCServer>(this);
