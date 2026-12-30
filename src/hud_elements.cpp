@@ -678,10 +678,12 @@ void HudElements::ram(){
     if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_ram] && HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_swap]){
         ImguiNextColumnOrNewRow();
         right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%.1f", swapused);
-        ImGui::SameLine(0, 1.0f);
-        ImGui::PushFont(HUDElements.sw_stats->font_small);
-        HUDElements.TextColored(HUDElements.colors.text, "GiB");
-        ImGui::PopFont();
+        if (!HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_hud_compact]){
+            ImGui::SameLine(0, 1.0f);
+            ImGui::PushFont(HUDElements.sw_stats->font_small);
+            HUDElements.TextColored(HUDElements.colors.text, "GiB");
+            ImGui::PopFont();
+        }
     }
 
     if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_ram_temp] && mem_temp > -1) {
@@ -701,39 +703,42 @@ void HudElements::ram(){
 #endif
 }
 
+#ifdef __linux__
+static void process_memory_text(uint64_t bytes)
+{
+    if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_hud_compact]) {
+        right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%.1f", bytes / float(1 << 30)); // GiB, like ram and vram
+        return;
+    }
+
+    const char* unit = nullptr;
+    right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%.1f", format_units(bytes, unit));
+    ImGui::SameLine(0, 1.0f);
+    ImGui::PushFont(HUDElements.sw_stats->font_small);
+    HUDElements.TextColored(HUDElements.colors.text, "%s", unit);
+    ImGui::PopFont();
+}
+#endif
+
 void HudElements::procmem()
 {
 #ifdef __linux__
-    const char* unit = nullptr;
-
     if (!HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_procmem])
         return;
 
     ImguiNextColumnFirstItem();
     HUDElements.TextColored(HUDElements.colors.ram, "PMEM");
     ImguiNextColumnOrNewRow();
-    right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%.1f", format_units(proc_mem_resident, unit));
-    ImGui::SameLine(0, 1.0f);
-    ImGui::PushFont(HUDElements.sw_stats->font_small);
-    HUDElements.TextColored(HUDElements.colors.text, "%s", unit);
-    ImGui::PopFont();
+    process_memory_text(proc_mem_resident);
 
     if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_procmem_shared]) {
         ImguiNextColumnOrNewRow();
-        right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%.1f", format_units(proc_mem_shared, unit));
-        ImGui::SameLine(0,1.0f);
-        ImGui::PushFont(HUDElements.sw_stats->font_small);
-        HUDElements.TextColored(HUDElements.colors.text, "%s", unit);
-        ImGui::PopFont();
+        process_memory_text(proc_mem_shared);
     }
 
     if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_procmem_virt]) {
         ImguiNextColumnOrNewRow();
-        right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%.1f", format_units(proc_mem_virt, unit));
-        ImGui::SameLine(0, 1.0f);
-        ImGui::PushFont(HUDElements.sw_stats->font_small);
-        HUDElements.TextColored(HUDElements.colors.text, "%s", unit);
-        ImGui::PopFont();
+        process_memory_text(proc_mem_virt);
     }
 #endif
 }
@@ -741,7 +746,6 @@ void HudElements::procmem()
 void HudElements::cgroup_mem()
 {
 #ifdef __linux__
-    const char* unit = nullptr;
     uint64_t used = cgroup_mem_used;
 
     if (!HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_cgroup_mem] || !used)
@@ -750,11 +754,7 @@ void HudElements::cgroup_mem()
     ImguiNextColumnFirstItem();
     HUDElements.TextColored(HUDElements.colors.ram, "CGROUP");
     ImguiNextColumnOrNewRow();
-    right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%.1f", format_units(used, unit));
-    ImGui::SameLine(0, 1.0f);
-    ImGui::PushFont(HUDElements.sw_stats->font_small);
-    HUDElements.TextColored(HUDElements.colors.text, "%s", unit);
-    ImGui::PopFont();
+    process_memory_text(used);
 #endif
 }
 
