@@ -158,7 +158,8 @@ static void populate_process_metrics(MetricGroup& group, const gpu_metrics_proce
 }
 
 static void populate_cpu_metrics(MetricTable& table, const cpu_info_t& cpu_metrics,
-                                 const std::vector<core_info_t>& cores) {
+                                 const std::vector<core_info_t>& cores,
+                                 const std::vector<std::string>& core_types) {
     auto& group = table["CPU"];
     group["LOAD"] = {cpu_metrics.load, "%"};
     group["FREQ"] = {cpu_metrics.frequency, "MHz"};
@@ -176,6 +177,7 @@ static void populate_cpu_metrics(MetricTable& table, const cpu_info_t& cpu_metri
         auto& core = table["CPU" + std::to_string(i)];
         core["LOAD"] = {cores[i].load, "%"};
         core["FREQ"] = {cores[i].frequency, "MHz"};
+        core["TYPE"] = {i < core_types.size() ? core_types[i] : std::string()};
     }
 }
 
@@ -238,7 +240,7 @@ const MetricCatalog& Metrics::metric_catalog() {
         MetricTable system, client;
         populate_gpu_metrics(system["GPU"], {}, gpu_metrics_system_t{});
         system["GPU"]["FAN_SPEED"].unit.clear();
-        populate_cpu_metrics(system, {}, {core_info_t{}});
+        populate_cpu_metrics(system, {}, {core_info_t{}}, {});
         system["CPU_CORE"] = std::move(system.at("CPU0"));
         system.erase("CPU0");
         populate_ram_metrics(system["RAM"], {}, 0);
@@ -371,7 +373,8 @@ void Metrics::update() {
 
         cpu.set_custom_temp_sensor(cfg->get<std::string>("cpu_sensor"));
         cpu.poll();
-        populate_cpu_metrics(new_metrics, cpu.get_info(), cpu.get_core_info());
+        populate_cpu_metrics(new_metrics, cpu.get_info(), cpu.get_core_info(),
+                             cpu.get_core_types());
 
         populate_ram_metrics(new_metrics["RAM"], get_ram_info(), get_ram_temp());
 
