@@ -357,7 +357,11 @@ if __name__ == '__main__':
         datafile.set_variable("1%", fps_array[int(float(len(fps_array))*0.01)])
         datafile.set_variable("50%", fps_array[int(float(len(fps_array))*0.5)])
 
-        datafile.set_variable("average fps", np.average(fps_array))
+        # Weight each row by the time since the previous row. This gives frames
+        # per total time; a plain mean would count fast frames too much.
+        row_durations = np.diff(datafile.get("elapsed"))
+        average_fps = np.average(datafile.get("fps")[1:], weights=row_durations)
+        datafile.set_variable("average fps", average_fps)
 
         for frame_num, fps in enumerate(fps_array):
             if fps > 1000:
