@@ -307,6 +307,14 @@ if get_option('mangoapp')
     link_args : link_args,
     install : true
   )
+
+  if get_option('tests').enabled()
+    test_mangoapp = executable('test-mangoapp', '../tests/test_mangoapp.cpp',
+      dependencies: dep_x11)
+    foreach state : ['hidden', 'visible']
+      test('mangoapp events ' + state, test_mangoapp, args: [mangoapp, state])
+    endforeach
+  endif
 endif
 
 if get_option('mangohudctl')
