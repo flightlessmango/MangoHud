@@ -129,15 +129,29 @@ static void wl_update_key(wayland_display *wayland, xkb_keycode_t keycode, bool 
     // Kept per keycode so a release drops exactly what its press added.
     std::vector<KeySym> &syms = wayland->wl_pressed_keys[keycode];
     syms.clear();
-    xkb_layout_index_t layout = xkb_state_key_get_layout(wayland->state_xkb, keycode);
-    xkb_level_index_t levels = xkb_keymap_num_levels_for_key(wayland->keymap_xkb, keycode, layout);
+    auto add_layout = [&](xkb_layout_index_t layout) {
+        xkb_level_index_t levels = xkb_keymap_num_levels_for_key(wayland->keymap_xkb, keycode, layout);
 
-    for (xkb_level_index_t level = 0; level < levels; level++)
-    {
-        const xkb_keysym_t *level_syms;
-        int count = xkb_keymap_key_get_syms_by_level(wayland->keymap_xkb, keycode, layout, level, &level_syms);
-        syms.insert(syms.end(), level_syms, level_syms + count);
-    }
+        for (xkb_level_index_t level = 0; level < levels; level++)
+        {
+            const xkb_keysym_t *level_syms;
+            int count = xkb_keymap_key_get_syms_by_level(wayland->keymap_xkb, keycode, layout, level, &level_syms);
+            syms.insert(syms.end(), level_syms, level_syms + count);
+        }
+    };
+
+    xkb_layout_index_t active = xkb_state_key_get_layout(wayland->state_xkb, keycode);
+    add_layout(active);
+
+    // The H key of a Greek or Persian layout has no h to match, so take its other layouts too.
+    // Scripts after Latin start at U+0370, keys without a character give 0.
+    if (syms.empty() || xkb_keysym_to_utf32(syms[0]) < 0x370)
+        return;
+
+    xkb_layout_index_t layouts = xkb_keymap_num_layouts_for_key(wayland->keymap_xkb, keycode);
+    for (xkb_layout_index_t layout = 0; layout < layouts; layout++)
+        if (layout != active)
+            add_layout(layout);
 }
 
 static void wl_keyboard_enter(void *data, struct wl_keyboard *wl_keyboard, uint32_t serial, struct wl_surface *surface, struct wl_array *keys)
