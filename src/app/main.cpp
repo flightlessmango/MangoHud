@@ -595,7 +595,9 @@ int main(int, char**)
     std::thread(ctrl_thread).detach();
     const bool key_events = init_key_events();
     // Main loop
-    while (true){
+    while (!g_x_dead.load()) {
+        // Drain GLFW's X11 event queue even when the overlay is hidden.
+        glfwPollEvents();
         if (g_x_dead.load() || glfwWindowShouldClose(window))
             break;
 
