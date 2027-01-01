@@ -201,8 +201,8 @@ class GPUS {
         std::string get_pci_device_address(const std::string& drm_card_path);
         std::string get_driver(const std::string& node);
 
-        const std::array<std::string, 8> supported_drivers = {
-            "amdgpu", "nvidia", "i915", "xe", "panfrost", "panthor", "msm_dpu", "msm_drm"
+        const std::array<std::string, 9> supported_drivers = {
+            "amdgpu", "nvidia", "nvidia_rs", "i915", "xe", "panfrost", "panthor", "msm_dpu", "msm_drm"
         };
 };
 
