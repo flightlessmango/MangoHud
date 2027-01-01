@@ -192,7 +192,8 @@ static void writeFileHeaders(ofstream& out, bool log_versioning, const std::stri
     out << "fps," << "frametime," << "cpu_load," << "cpu_power," << "gpu_load,"
         << "cpu_temp," << "gpu_temp," << "gpu_core_clock," << "gpu_mem_clock,"
         << "gpu_vram_used," << "gpu_power," << "ram_used," << "swap_used,"
-        << "process_rss," << "cpu_mhz," << "elapsed" << endl;
+        << "process_rss," << "cpu_mhz," << "battery_watt," << "fan,"
+        << "elapsed" << endl;
 
 }
 
@@ -219,6 +220,8 @@ void Logger::write_sample(const logData& sample){
     m_output_file << sample.swap_used << ",";
     m_output_file << sample.process_rss << ",";
     m_output_file << sample.cpu_mhz << ",";
+    m_output_file << sample.battery_watt << ",";
+    m_output_file << sample.fan << ",";
     m_output_file << std::chrono::duration_cast<std::chrono::nanoseconds>(sample.previous).count() << "\n";
     m_output_file.flush();
   } else {

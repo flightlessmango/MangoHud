@@ -36,6 +36,8 @@ struct logData{
   float ram_used;
   float swap_used;
   float process_rss;
+  float battery_watt;
+  int fan;
 
   Clock::duration previous;
 };

@@ -122,9 +122,9 @@ void update_hw_info(const struct overlay_params& params, uint32_t vendorID)
    }
 
 #ifdef __linux__
-   if (real_params->enabled[OVERLAY_PARAM_ENABLED_fan])
+   if (real_params->enabled[OVERLAY_PARAM_ENABLED_fan] || logging)
       cpuStats.UpdatePlatformFanSpeed();
-   if (real_params->enabled[OVERLAY_PARAM_ENABLED_battery])
+   if (real_params->enabled[OVERLAY_PARAM_ENABLED_battery] || logging)
       Battery_Stats.update();
    if (!real_params->device_battery.empty()) {
       device_update(params);
@@ -155,6 +155,8 @@ void update_hw_info(const struct overlay_params& params, uint32_t vendorID)
    currentLogData.ram_used = memused;
    currentLogData.swap_used = swapused;
    currentLogData.process_rss = proc_mem_resident / float((2 << 29)); // GiB, consistent w/ other mem stats
+   currentLogData.battery_watt = Battery_Stats.current_watt;
+   currentLogData.fan = cpuStats.GetPlatformFanSpeed();
 #endif
 
    currentLogData.cpu_load = cpuStats.GetCPUDataTotal().percent;

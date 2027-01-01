@@ -55,7 +55,7 @@ void BatteryStats::update() {
     if (!batt_check) {
         numBattery();
         if (batt_count == 0) {
-            SPDLOG_ERROR("No battery found");
+            SPDLOG_DEBUG("No battery found");
         }
     }
 
