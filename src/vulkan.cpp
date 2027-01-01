@@ -83,6 +83,8 @@ struct instance_data {
    struct vk_instance_dispatch_table vtable;
    struct vk_physical_device_dispatch_table pd_vtable;
    VkInstance instance;
+   uint64_t dispatch_key;
+   std::vector<VkPhysicalDevice> physical_devices;
    struct overlay_params params;
    uint32_t api_version;
    string engineName, engineVersion;
@@ -203,17 +205,35 @@ struct swapchain_data {
 std::mutex global_lock;
 typedef std::lock_guard<std::mutex> scoped_lock;
 std::unordered_map<uint64_t, void *> vk_object_to_data;
+std::unordered_map<uint64_t, struct instance_data *> vk_dispatch_to_instance;
 
 thread_local ImGuiContext* __MesaImGui;
 
 #define HKEY(obj) ((uint64_t)(obj))
 #define FIND(type, obj) (reinterpret_cast<type *>(find_object_data(HKEY(obj))))
 
+static uint64_t dispatch_key(const void *obj)
+{
+   return obj ? reinterpret_cast<uint64_t>(*reinterpret_cast<void *const *>(obj)) : 0;
+}
+
 static void *find_object_data(uint64_t obj)
 {
    ::scoped_lock lk(global_lock);
    auto it = vk_object_to_data.find(obj);
    return it != vk_object_to_data.end() ? it->second : nullptr;
+}
+
+static struct instance_data *find_instance_data(const void *obj)
+{
+   if (!obj)
+      return nullptr;
+   ::scoped_lock lk(global_lock);
+   auto it = vk_object_to_data.find(HKEY(obj));
+   if (it != vk_object_to_data.end())
+      return reinterpret_cast<struct instance_data *>(it->second);
+   auto dit = vk_dispatch_to_instance.find(dispatch_key(obj));
+   return dit != vk_dispatch_to_instance.end() ? dit->second : nullptr;
 }
 
 static void map_object(uint64_t obj, void *data)
@@ -289,10 +309,16 @@ static struct instance_data *new_instance_data(VkInstance instance)
 {
    struct instance_data *data = new instance_data();
    data->instance = instance;
+   data->dispatch_key = dispatch_key(instance);
    data->params = {};
    data->params.control = -1;
    data->control_client = -1;
-   map_object(HKEY(data->instance), data);
+   {
+      ::scoped_lock lk(global_lock);
+      vk_object_to_data[HKEY(data->instance)] = data;
+      if (data->dispatch_key)
+         vk_dispatch_to_instance[data->dispatch_key] = data;
+   }
    return data;
 }
 
@@ -300,29 +326,66 @@ static void destroy_instance_data(struct instance_data *data)
 {
    if (data->params.control >= 0)
       os_socket_close(data->params.control);
-   unmap_object(HKEY(data->instance));
+   {
+      ::scoped_lock lk(global_lock);
+      auto it = vk_object_to_data.find(HKEY(data->instance));
+      if (it != vk_object_to_data.end() && it->second == data)
+         vk_object_to_data.erase(it);
+      if (data->dispatch_key) {
+         auto dit = vk_dispatch_to_instance.find(data->dispatch_key);
+         if (dit != vk_dispatch_to_instance.end() && dit->second == data)
+            vk_dispatch_to_instance.erase(dit);
+      }
+      for (VkPhysicalDevice pd : data->physical_devices) {
+         auto pit = vk_object_to_data.find(HKEY(pd));
+         if (pit != vk_object_to_data.end() && pit->second == data)
+            vk_object_to_data.erase(pit);
+      }
+   }
    delete data;
 }
 
 static void instance_data_map_physical_devices(struct instance_data *instance_data,
                                                bool map)
 {
+   if (!map) {
+      ::scoped_lock lk(global_lock);
+      for (VkPhysicalDevice pd : instance_data->physical_devices) {
+         auto pit = vk_object_to_data.find(HKEY(pd));
+         if (pit != vk_object_to_data.end() && pit->second == instance_data)
+            vk_object_to_data.erase(pit);
+      }
+      instance_data->physical_devices.clear();
+      return;
+   }
+
+   if (!instance_data->vtable.EnumeratePhysicalDevices)
+      return;
+
    uint32_t physicalDeviceCount = 0;
-   instance_data->vtable.EnumeratePhysicalDevices(instance_data->instance,
-                                                  &physicalDeviceCount,
-                                                  NULL);
+   VkResult result = instance_data->vtable.EnumeratePhysicalDevices(instance_data->instance,
+                                                                    &physicalDeviceCount,
+                                                                    NULL);
+   if ((result != VK_SUCCESS && result != VK_INCOMPLETE) || physicalDeviceCount == 0)
+      return;
 
    std::vector<VkPhysicalDevice> physicalDevices(physicalDeviceCount);
-   instance_data->vtable.EnumeratePhysicalDevices(instance_data->instance,
-                                                  &physicalDeviceCount,
-                                                  physicalDevices.data());
+   result = instance_data->vtable.EnumeratePhysicalDevices(instance_data->instance,
+                                                           &physicalDeviceCount,
+                                                           physicalDevices.data());
+   if (result != VK_SUCCESS && result != VK_INCOMPLETE)
+      return;
 
-   for (uint32_t i = 0; i < physicalDeviceCount; i++) {
-      if (map)
-         map_object(HKEY(physicalDevices[i]), instance_data);
-      else
-         unmap_object(HKEY(physicalDevices[i]));
+   if (physicalDeviceCount > physicalDevices.size())
+      physicalDeviceCount = static_cast<uint32_t>(physicalDevices.size());
+   physicalDevices.resize(physicalDeviceCount);
+
+   {
+      ::scoped_lock lk(global_lock);
+      for (VkPhysicalDevice pd : physicalDevices)
+         vk_object_to_data[HKEY(pd)] = instance_data;
    }
+   instance_data->physical_devices = std::move(physicalDevices);
 }
 
 /**/
@@ -1593,7 +1656,9 @@ static std::string present_modes_string(const std::vector<VkPresentModeKHR>& pre
 
 static bool is_present_mode_supported(VkPhysicalDevice device, VkSurfaceKHR surface, VkPresentModeKHR targetPresentMode)
 {
-   struct instance_data *instance_data = FIND(struct instance_data, device);
+   struct instance_data *instance_data = find_instance_data(device);
+   if (!instance_data)
+      return false;
 
    PFN_vkGetPhysicalDeviceSurfacePresentModesKHR fpGetPhysicalDeviceSurfacePresentModesKHR =
       instance_data->pd_vtable.GetPhysicalDeviceSurfacePresentModesKHR;
@@ -1986,8 +2051,12 @@ static void overlay_GetPhysicalDeviceQueueFamilyProperties(
     uint32_t*                                   pCount,
     VkQueueFamilyProperties*                    pProperties)
 {
-   struct instance_data *instance_data =
-      FIND(struct instance_data, physicalDevice);
+   struct instance_data *instance_data = find_instance_data(physicalDevice);
+   if (!instance_data || !instance_data->pd_vtable.GetPhysicalDeviceQueueFamilyProperties) {
+      if (pCount)
+         *pCount = 0;
+      return;
+   }
    instance_data->pd_vtable.GetPhysicalDeviceQueueFamilyProperties(physicalDevice, pCount, pProperties);
    if (pProperties && !is_blacklisted()) {
       for (uint32_t i = 0; i < *pCount; i++)
@@ -2000,8 +2069,12 @@ static void overlay_GetPhysicalDeviceQueueFamilyProperties2(
     uint32_t*                                   pCount,
     VkQueueFamilyProperties2*                   pProperties)
 {
-   struct instance_data *instance_data =
-      FIND(struct instance_data, physicalDevice);
+   struct instance_data *instance_data = find_instance_data(physicalDevice);
+   if (!instance_data || !instance_data->pd_vtable.GetPhysicalDeviceQueueFamilyProperties2) {
+      if (pCount)
+         *pCount = 0;
+      return;
+   }
    instance_data->pd_vtable.GetPhysicalDeviceQueueFamilyProperties2(physicalDevice, pCount, pProperties);
    if (pProperties && !is_blacklisted()) {
       for (uint32_t i = 0; i < *pCount; i++) {
@@ -2061,14 +2134,47 @@ static VkResult overlay_CreateDevice(
     const VkAllocationCallbacks*                pAllocator,
     VkDevice*                                   pDevice)
 {
-   struct instance_data *instance_data =
-      FIND(struct instance_data, physicalDevice);
+   struct instance_data *instance_data = find_instance_data(physicalDevice);
    VkLayerDeviceCreateInfo *chain_info =
       get_device_chain_info(pCreateInfo, VK_LAYER_LINK_INFO);
 
-   assert(chain_info->u.pLayerInfo);
+   if (!chain_info || !chain_info->u.pLayerInfo) {
+      return VK_ERROR_INITIALIZATION_FAILED;
+   }
+   PFN_vkGetInstanceProcAddr fpGetInstanceProcAddr = chain_info->u.pLayerInfo->pfnNextGetInstanceProcAddr;
    PFN_vkGetDeviceProcAddr fpGetDeviceProcAddr = chain_info->u.pLayerInfo->pfnNextGetDeviceProcAddr;
+
+   if (!instance_data) {
+      SPDLOG_WARN("overlay_CreateDevice: unmapped physicalDevice {}; passing through without overlay",
+                  static_cast<const void *>(physicalDevice));
+      PFN_vkCreateDevice fpCreateDevice = fpGetInstanceProcAddr
+         ? (PFN_vkCreateDevice)fpGetInstanceProcAddr(VK_NULL_HANDLE, "vkCreateDevice")
+         : NULL;
+      if (fpCreateDevice == NULL) {
+         return VK_ERROR_INITIALIZATION_FAILED;
+      }
+
+      // Advance the link info for the next element on the chain
+      chain_info->u.pLayerInfo = chain_info->u.pLayerInfo->pNext;
+
+      VkResult result = fpCreateDevice(physicalDevice, pCreateInfo, pAllocator, pDevice);
+      if (result != VK_SUCCESS)
+         return result;
+
+      struct device_data *device_data = new_device_data(*pDevice, nullptr);
+      device_data->physical_device = physicalDevice;
+      device_data->vtable.GetDeviceProcAddr = fpGetDeviceProcAddr;
+      if (fpGetDeviceProcAddr) {
+         device_data->vtable.DestroyDevice =
+            (PFN_vkDestroyDevice)fpGetDeviceProcAddr(*pDevice, "vkDestroyDevice");
+      }
+      return result;
+   }
+
    PFN_vkCreateDevice fpCreateDevice = instance_data->pd_vtable.CreateDevice;
+   if (fpCreateDevice == NULL && fpGetInstanceProcAddr != NULL) {
+      fpCreateDevice = (PFN_vkCreateDevice)fpGetInstanceProcAddr(instance_data->instance, "vkCreateDevice");
+   }
    if (fpCreateDevice == NULL) {
       return VK_ERROR_INITIALIZATION_FAILED;
    }
@@ -2081,12 +2187,15 @@ static VkResult overlay_CreateDevice(
                                                pCreateInfo->ppEnabledExtensionNames +
                                                pCreateInfo->enabledExtensionCount);
 
-   uint32_t extension_count;
-
-   instance_data->pd_vtable.EnumerateDeviceExtensionProperties(physicalDevice, nullptr, &extension_count, nullptr);
-
-   std::vector<VkExtensionProperties> available_extensions(extension_count);
-   instance_data->pd_vtable.EnumerateDeviceExtensionProperties(physicalDevice, nullptr, &extension_count, available_extensions.data());
+   uint32_t extension_count = 0;
+   std::vector<VkExtensionProperties> available_extensions;
+   if (instance_data->pd_vtable.EnumerateDeviceExtensionProperties &&
+       instance_data->pd_vtable.EnumerateDeviceExtensionProperties(physicalDevice, nullptr, &extension_count, nullptr) == VK_SUCCESS &&
+       extension_count > 0) {
+      available_extensions.resize(extension_count);
+      if (instance_data->pd_vtable.EnumerateDeviceExtensionProperties(physicalDevice, nullptr, &extension_count, available_extensions.data()) != VK_SUCCESS)
+         available_extensions.clear();
+   }
 
    auto has_extension = [](const auto& list, const char *name) {
       return std::any_of(list.begin(), list.end(), [&](const auto& e) {
@@ -2142,11 +2251,12 @@ static VkResult overlay_CreateDevice(
 
    VkLayerDeviceCreateInfo *load_data_info =
       get_device_chain_info(pCreateInfo, VK_LOADER_DATA_CALLBACK);
-   device_data->set_device_loader_data = load_data_info->u.pfnSetDeviceLoaderData;
+   if (load_data_info)
+      device_data->set_device_loader_data = load_data_info->u.pfnSetDeviceLoaderData;
 
    driverProps.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES;
    driverProps.pNext = nullptr;
-   if (can_get_driver_info) {
+   if (can_get_driver_info && instance_data->pd_vtable.GetPhysicalDeviceProperties2) {
       VkPhysicalDeviceProperties2 deviceProps = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &driverProps};
       instance_data->pd_vtable.GetPhysicalDeviceProperties2(device_data->physical_device, &deviceProps);
    }
@@ -2171,9 +2281,11 @@ static void overlay_DestroyDevice(
     const VkAllocationCallbacks*                pAllocator)
 {
    struct device_data *device_data = FIND(struct device_data, device);
-   if (!is_blacklisted())
-      device_unmap_queues(device_data);
-   device_data->vtable.DestroyDevice(device, pAllocator);
+   if (!device_data)
+      return;
+   device_unmap_queues(device_data);
+   if (device_data->vtable.DestroyDevice)
+      device_data->vtable.DestroyDevice(device, pAllocator);
    destroy_device_data(device_data);
 }
 
@@ -2330,9 +2442,12 @@ static void overlay_DestroyInstance(
     VkInstance                                  instance,
     const VkAllocationCallbacks*                pAllocator)
 {
-   struct instance_data *instance_data = FIND(struct instance_data, instance);
+   struct instance_data *instance_data = find_instance_data(instance);
+   if (!instance_data)
+      return;
    instance_data_map_physical_devices(instance_data, false);
-   instance_data->vtable.DestroyInstance(instance, pAllocator);
+   if (instance_data->vtable.DestroyInstance)
+      instance_data->vtable.DestroyInstance(instance, pAllocator);
    destroy_instance_data(instance_data);
 }
 
@@ -2345,7 +2460,9 @@ static VkResult overlay_CreateWaylandSurfaceKHR(
 )
 {
    VkResult ret;
-   struct instance_data *instance_data = FIND(struct instance_data, instance);
+   struct instance_data *instance_data = find_instance_data(instance);
+   if (!instance_data || !instance_data->vtable.CreateWaylandSurfaceKHR)
+      return VK_ERROR_INITIALIZATION_FAILED;
    HUDElements.display_server = HUDElements.display_servers::WAYLAND;
    ret = instance_data->vtable.CreateWaylandSurfaceKHR(instance, pCreateInfo, pAllocator, pSurface);
    if (ret == VK_SUCCESS)
@@ -2359,10 +2476,11 @@ static void overlay_DestroySurfaceKHR(
    const VkAllocationCallbacks*                pAllocator
 )
 {
-   struct instance_data *instance_data = FIND(struct instance_data, instance);
+   struct instance_data *instance_data = find_instance_data(instance);
 
    wayland_data_unref(NULL, (void *) surface);
-   instance_data->vtable.DestroySurfaceKHR(instance, surface, pAllocator);
+   if (instance_data && instance_data->vtable.DestroySurfaceKHR)
+      instance_data->vtable.DestroySurfaceKHR(instance, surface, pAllocator);
 }
 #endif
 
@@ -2462,10 +2580,17 @@ extern "C" PUBLIC VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL overlay_GetDeviceProc
    if (dev == NULL) return reinterpret_cast<PFN_vkVoidFunction>(ptr);
 
    struct device_data *device_data = FIND(struct device_data, dev);
-   if (device_data->vtable.GetDeviceProcAddr == NULL) return NULL;
+   if (!device_data || device_data->vtable.GetDeviceProcAddr == NULL) return NULL;
    PFN_vkVoidFunction next = device_data->vtable.GetDeviceProcAddr(dev, funcName);
    /* Preserve the next layer's availability checks for optional commands. */
    if (next == NULL) return NULL;
+   if (!device_data->instance) {
+      if (strcmp(funcName, "vkDestroyDevice") == 0)
+         return reinterpret_cast<PFN_vkVoidFunction>(overlay_DestroyDevice);
+      if (strcmp(funcName, "vkGetDeviceProcAddr") == 0)
+         return reinterpret_cast<PFN_vkVoidFunction>(overlay_GetDeviceProcAddr);
+      return next;
+   }
    return ptr ? reinterpret_cast<PFN_vkVoidFunction>(ptr) : next;
 }
 
@@ -2474,12 +2599,14 @@ extern "C" PUBLIC VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL overlay_GetInstancePr
 {
    init_spdlog();
    void *ptr = find_ptr(funcName);
-   /* The loader may query vkCreateInstance before this instance is mapped. */
-   if (instance == NULL || strcmp(funcName, "vkCreateInstance") == 0)
+   /* The loader may query vkCreateInstance or vkCreateDevice for an unmapped instance. */
+   if (instance == NULL ||
+       strcmp(funcName, "vkCreateInstance") == 0 ||
+       strcmp(funcName, "vkCreateDevice") == 0)
       return reinterpret_cast<PFN_vkVoidFunction>(ptr);
 
-   struct instance_data *instance_data = FIND(struct instance_data, instance);
-   if (instance_data->vtable.GetInstanceProcAddr == NULL) return NULL;
+   struct instance_data *instance_data = find_instance_data(instance);
+   if (!instance_data || instance_data->vtable.GetInstanceProcAddr == NULL) return NULL;
    PFN_vkVoidFunction next = instance_data->vtable.GetInstanceProcAddr(instance, funcName);
    if (next == NULL) return NULL;
    return ptr ? reinterpret_cast<PFN_vkVoidFunction>(ptr) : next;
