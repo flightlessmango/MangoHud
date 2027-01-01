@@ -331,24 +331,57 @@ bool has_wayland_display(struct wl_display *display)
 
 bool wayland_has_keys_pressed(const std::vector<KeySym>& keys)
 {
+    if (keys.empty())
+        return false;
+
     std::shared_lock<std::shared_mutex> lock(displays_mutex);
-    std::map<struct wl_display *, size_t> counter;
     for (const auto& display : displays)
     {
+        bool all_pressed = true;
         for (const KeySym& k : keys)
+        {
+            bool found = false;
             for (const auto& key : display.second.wl_pressed_keys)
                 if (std::find(key.second.begin(), key.second.end(), k) != key.second.end())
                 {
-                    counter[display.first]++;
+                    found = true;
                     break;
                 }
-    }
+            if (!found)
+            {
+                all_pressed = false;
+                break;
+            }
+        }
+        if (!all_pressed)
+            continue;
 
-    /* if any of the displays has count == keys.size
-        then it has all required keys pressed */
-    for (const auto& count : counter)
-    {
-        if (count.second == keys.size()) return true;
+        // Reject matches with extra modifiers held, so e.g. a plain F12
+        // binding does not also fire on Shift+F12.
+        bool extra_modifier = false;
+        for (const auto& key : display.second.wl_pressed_keys)
+        {
+            bool is_mod = false;
+            bool bound_mod = false;
+            for (KeySym ks : key.second)
+            {
+                if (!is_modifier_keysym(ks))
+                    continue;
+                is_mod = true;
+                if (std::find(keys.begin(), keys.end(), ks) != keys.end())
+                {
+                    bound_mod = true;
+                    break;
+                }
+            }
+            if (is_mod && !bound_mod)
+            {
+                extra_modifier = true;
+                break;
+            }
+        }
+        if (!extra_modifier)
+            return true;
     }
 
     return false;
