@@ -36,7 +36,7 @@ void GPU_fdinfo::main_thread()
 
         gpu.poll();
 
-        if (driver == "msm_drm") {
+        if (driver == "msm_drm" || driver == "lisuan") {
             metrics.load = gpu.get_load();
         } else {
             metrics.load = gpu.get_process_load(pid);

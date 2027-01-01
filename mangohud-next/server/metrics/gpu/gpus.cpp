@@ -6,6 +6,7 @@
 #include "panthor.hpp"
 #include "msm/dpu.hpp"
 #include "msm/kgsl.hpp"
+#include "lisuan.hpp"
 #include "../common/helpers.hpp"
 
 #include "gpus.hpp"
@@ -105,6 +106,8 @@ GPUS::GPUS() {
             gpu = std::make_shared<MSM_DPU>(drm_node, pci_dev, vendor_id, device_id);
         } else if (driver == "msm_drm") {
             gpu = std::make_shared<MSM_KGSL>(drm_node, pci_dev, vendor_id, device_id);
+        } else if (driver == "lisuan") {
+            gpu = std::make_shared<Lisuan>(drm_node, pci_dev, vendor_id, device_id);
         } else {
             continue;
         }

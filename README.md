@@ -554,6 +554,7 @@ Example output:
 		<th>Intel Integrated</th>
 		<th>Panfrost/Panthor driver</th>
 		<th colspan="2">Qualcomm</th>
+		<th>Lisuan</th>
 	</tr>
 	<tr>
 		<th></th>
@@ -576,6 +577,7 @@ Example output:
 		<td>🟢</td>
 		<td>🟢</td>
 		<td>🟢</td>
+		<td>🟢</td>
 	</tr>
 	<tr>
 		<td>Temperature</td>
@@ -587,11 +589,13 @@ Example output:
 		<td>🟢</td>
 		<td>🟢</td>
 		<td>🟢</td>
+		<td>🟢</td>
 	</tr>
 	<tr>
 		<td>Junction Temperature</td>
 		<td>🔴</td>
 		<td>🟢</td>
+		<td>🔴</td>
 		<td>🔴</td>
 		<td>🔴</td>
 		<td>🔴</td>
@@ -609,6 +613,7 @@ Example output:
 		<td>🔴</td>
 		<td>🔴</td>
 		<td>🔴</td>
+		<td>🔴</td>
 	</tr>
 	<tr>
 		<td>Process VRAM</td>
@@ -619,6 +624,7 @@ Example output:
 		<td>🟢</td>
 		<td>🟢</td>
 		<td>🔴</td>
+		<td>🟢</td>
 		<td>🟢</td>
 	</tr>
 	<tr>
@@ -631,6 +637,7 @@ Example output:
 		<td>🔴</td>
 		<td>🔴</td>
 		<td>🔴</td>
+		<td>🟢</td>
 	</tr>
 	<tr>
 		<td>Total VRAM</td>
@@ -642,11 +649,13 @@ Example output:
 		<td>🔴</td>
 		<td>🔴</td>
 		<td>🔴</td>
+		<td>🟢</td>
 	</tr>
 	<tr>
 		<td>Memory Clock</td>
 		<td>🟢</td>
 		<td>🟢</td>
+		<td>🔴</td>
 		<td>🔴</td>
 		<td>🔴</td>
 		<td>🔴</td>
@@ -664,6 +673,7 @@ Example output:
 		<td>🟢</td>
 		<td>🟢</td>
 		<td>🔴</td>
+		<td>🔴</td>
 	</tr>
 	<tr>
 		<td>Power Usage</td>
@@ -675,6 +685,7 @@ Example output:
 		<td>🔴</td>
 		<td>🔴</td>
 		<td>🔴</td>
+		<td>🟢</td>
 	</tr>
 	<tr>
 		<td>Throttling Status</td>
@@ -683,6 +694,7 @@ Example output:
 		<td>🟢</td>
 		<td>🟢</td>
 		<td>🟢</td>
+		<td>🔴</td>
 		<td>🔴</td>
 		<td>🔴</td>
 		<td>🔴</td>
@@ -697,6 +709,7 @@ Example output:
 		<td>🔴</td>
 		<td>🔴</td>
 		<td>🔴</td>
+		<td>🟢</td>
 	</tr>
 	<tr>
 		<td>Voltage</td>
@@ -704,6 +717,7 @@ Example output:
 		<td>🟢</td>
 		<td>🟢</td>
 		<td>🟢</td>
+		<td>🔴</td>
 		<td>🔴</td>
 		<td>🔴</td>
 		<td>🔴</td>
@@ -727,3 +741,13 @@ Example output:
 
 #### Qualcomm notes
 - GPU usage on `msm_dpu` shows usage of the current process, not total system usage
+
+#### Lisuan notes
+- Access to GPU metrics is allowed only for root by default. To allow mangohud to read those metrics, you need to allow accessing `/sys/kernel/debug` as a regular user:
+  - Option 1 (works until reboot): `chmod 705 /sys/kernel/debug`
+  - Option 2 (persistent):
+    - `sudo systemctl edit --full sys-kernel-debug.mount`
+	- Edit line `Options=...` and add `X-mount.mode=705` at the end
+	- `sudo systemctl daemon-reload && systemctl restart sys-kernel-debug.mount`
+- GPU usage requires `echo 1 | sudo tee /sys/kernel/debug/dri/PCI_ADDR/gpu_usage`
+  - Replace `PCI_ADDR` with pci address of your gpu, for example `0000:03:00.0`

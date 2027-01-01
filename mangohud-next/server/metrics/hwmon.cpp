@@ -6,6 +6,7 @@ void HwmonBase::add_sensors(const std::vector<hwmon_sensor>& input_sensors)
     for (const auto& s : input_sensors) {
         sensors[s.generic_name].filename = s.filename;
         sensors[s.generic_name].label = s.label;
+        sensors[s.generic_name].contains_text = s.contains_text;
     }
 }
 
@@ -21,18 +22,18 @@ void HwmonBase::find_sensors() {
             continue;
 
         std::string filename = entry.path().filename().string();
-        size_t underscore_pos = filename.rfind('_');
-
-        // all hwmon sensors have underscore in their name
-        // possibly needed later when checking sensor label
-        if (underscore_pos == std::string::npos)
-            continue;
 
         for (auto& s : sensors) {
             auto key = s.first;
             auto sensor = &s.second;
 
             if (!sensor->label.empty()) {
+                size_t underscore_pos = filename.rfind('_');
+
+                // all hwmon sensors have underscore in their name
+                if (underscore_pos == std::string::npos)
+                    continue;
+
                 std::smatch matches;
                 std::regex rx(sensor->label);
 
@@ -185,7 +186,11 @@ void HwmonBase::poll_sensors()
         if (ss.str().empty())
             continue;
 
-        sensor.val = std::stoull(ss.str());
+        if (sensor.contains_text) {
+            sensor.text = ss.str();
+        } else {
+            sensor.val = std::stoull(ss.str());
+        }
     }
 }
 
@@ -207,6 +212,15 @@ uint64_t HwmonBase::get_sensor_value(const std::string& generic_name) {
     }
 
     return sensors[generic_name].val;
+}
+
+std::string HwmonBase::get_sensor_value_text(const std::string& generic_name) {
+    if (!is_exists(generic_name)) {
+        SPDLOG_DEBUG("sensor \"{}\" doesn't exist", generic_name);
+        return {};
+    }
+
+    return sensors[generic_name].text;
 }
 
 std::string HwmonBase::get_sensor_path(const std::string generic_name) {
