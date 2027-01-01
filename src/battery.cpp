@@ -87,7 +87,7 @@ float BatteryStats::getPercent()
         string energy_full = syspath + "/energy_full";
         string capacity = syspath + "/capacity";
 
-        if (fs::exists(charge_now, ec)) {
+        if (!read_line(charge_now).empty()) {
             std::ifstream input(charge_now);
             std::string line;
             if(std::getline(input, line)) {
@@ -258,7 +258,7 @@ float BatteryStats::getTimeRemaining() {
             }
         }
 
-        if (fs::exists(charge_now, ec)) {
+        if (!read_line(charge_now).empty()) {
             std::ifstream input(charge_now);
             std::string line;
             if (std::getline(input, line)) {
