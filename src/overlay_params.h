@@ -402,5 +402,9 @@ extern std::mutex config_mtx;
 extern std::condition_variable config_cv;
 extern bool config_ready;
 std::shared_ptr<overlay_params> get_params();
+std::shared_ptr<overlay_params> try_get_params();
+void register_teardown_guard();
+void shutdown_background_threads();
+bool is_shutting_down();
 
 #endif /* MANGOHUD_OVERLAY_PARAMS_H */

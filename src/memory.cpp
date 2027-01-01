@@ -38,9 +38,11 @@ void update_meminfo() {
     swapused = meminfo["SwapTotal"] - meminfo["SwapFree"];
 }
 
+static std::vector<std::ifstream> mem_temp_files;
+static std::string cgroup;
+
 void update_mem_temp() {
     static bool inited = false;
-    static std::vector<std::ifstream> mem_temp_files;
 
     if (!inited) {
         inited = true;
@@ -156,8 +158,6 @@ static uint64_t read_cgroup_mem(const std::string& cgroup)
 
 void update_cgroup_mem()
 {
-    static std::string cgroup;
-
     auto gs_pid = HUDElements.g_gamescopePid;
     std::string proc = "/proc/" + (gs_pid < 1 ? std::string("self") : std::to_string(gs_pid));
 

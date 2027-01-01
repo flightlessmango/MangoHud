@@ -245,7 +245,13 @@ void NVIDIA::get_instant_metrics_xnvctrl(struct gpu_metrics *metrics) {
 void NVIDIA::get_samples_and_copy() {
     struct gpu_metrics metrics_buffer[METRICS_SAMPLE_COUNT] {};
     while(!stop_thread) {
-        auto params = get_params();
+        auto params = try_get_params();
+        if (!params) {
+            std::unique_lock<std::mutex> lock(metrics_mutex);
+            cond_var.wait_for(lock, std::chrono::milliseconds(METRICS_POLLING_PERIOD_MS),
+                              [this]() { return stop_thread.load(); });
+            continue;
+        }
         auto params_p = params.get(); // avoid destruction while we are getting samples...
 
 #ifndef TEST_ONLY
@@ -255,21 +261,26 @@ void NVIDIA::get_samples_and_copy() {
 #endif
 
         for (size_t cur_sample_id=0; cur_sample_id < METRICS_SAMPLE_COUNT; cur_sample_id++) {
+            if (stop_thread) break;
 #ifdef HAVE_NVML
-        if (nvml_available)
-            NVIDIA::get_instant_metrics_nvml(&metrics_buffer[cur_sample_id], params_p);
+            if (nvml_available)
+                NVIDIA::get_instant_metrics_nvml(&metrics_buffer[cur_sample_id], params_p);
 #endif
 #if defined(HAVE_XNVCTRL) && defined(HAVE_X11)
-        if (nvctrl_available)
-            NVIDIA::get_instant_metrics_xnvctrl(&metrics_buffer[cur_sample_id]);
+            if (nvctrl_available)
+                NVIDIA::get_instant_metrics_xnvctrl(&metrics_buffer[cur_sample_id]);
 #endif
-            usleep(METRICS_POLLING_PERIOD_MS * 1000);
+            std::unique_lock<std::mutex> lock(metrics_mutex);
+            if (cond_var.wait_for(lock, std::chrono::milliseconds(METRICS_POLLING_PERIOD_MS),
+                                  [this]() { return stop_thread.load(); }))
+                break;
         }
 
         if (stop_thread) break;
 
         std::unique_lock<std::mutex> lock(metrics_mutex);
         cond_var.wait(lock, [this]() { return !paused || stop_thread; });
+        if (stop_thread) break;
         GPU_UPDATE_METRIC_AVERAGE(load);
         GPU_UPDATE_METRIC_AVERAGE_FLOAT(powerUsage);
         GPU_UPDATE_METRIC_MAX(powerLimit);

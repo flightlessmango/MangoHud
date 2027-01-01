@@ -251,6 +251,9 @@ bool CPUStats::UpdateCPUData()
     return ret;
 }
 
+static std::ifstream g_proc_cpuinfo;
+static std::string g_proc_cpuinfo_row;
+
 bool CPUStats::UpdateCoreMhz() {
     m_coreMhz.clear();
     FILE *fp;
@@ -271,13 +274,13 @@ bool CPUStats::UpdateCoreMhz() {
             }
         }
     } else {
-        static std::ifstream cpuInfo(PROCCPUINFOFILE);
-        static std::string row;
+        if (!g_proc_cpuinfo.is_open())
+            g_proc_cpuinfo.open(PROCCPUINFOFILE);
         size_t i = 0;
-        while (std::getline(cpuInfo, row) && i < m_cpuData.size()) {
-            if (row.find("MHz") != std::string::npos){
-                row = std::regex_replace(row, std::regex(R"([^0-9.])"), "");
-                if (!try_stoi(m_cpuData[i].mhz, row))
+        while (std::getline(g_proc_cpuinfo, g_proc_cpuinfo_row) && i < m_cpuData.size()) {
+            if (g_proc_cpuinfo_row.find("MHz") != std::string::npos){
+                g_proc_cpuinfo_row = std::regex_replace(g_proc_cpuinfo_row, std::regex(R"([^0-9.])"), "");
+                if (!try_stoi(m_cpuData[i].mhz, g_proc_cpuinfo_row))
                     m_cpuData[i].mhz = 0;
                 i++;
             }
