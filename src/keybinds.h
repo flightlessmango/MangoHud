@@ -11,11 +11,37 @@
 #include "wayland_hook.h"
 #endif
 
+#include <algorithm>
+#include <vector>
+
 #ifndef KeySym
 typedef unsigned long KeySym;
 #endif
 
 #if defined(HAVE_X11) || defined(HAVE_WAYLAND)
+#include <xkbcommon/xkbcommon.h>
+
+static inline const std::vector<KeySym>& modifier_keysyms()
+{
+    static const std::vector<KeySym> mods = {
+        XKB_KEY_Shift_L, XKB_KEY_Shift_R,
+        XKB_KEY_Control_L, XKB_KEY_Control_R,
+        XKB_KEY_Alt_L, XKB_KEY_Alt_R,
+        XKB_KEY_Meta_L, XKB_KEY_Meta_R,
+        XKB_KEY_Super_L, XKB_KEY_Super_R,
+        XKB_KEY_Hyper_L, XKB_KEY_Hyper_R,
+        XKB_KEY_ISO_Level3_Shift, XKB_KEY_ISO_Level5_Shift,
+        XKB_KEY_Mode_switch
+    };
+    return mods;
+}
+
+static inline bool is_modifier_keysym(KeySym ks)
+{
+    const auto& mods = modifier_keysyms();
+    return std::find(mods.begin(), mods.end(), ks) != mods.end();
+}
+
 static inline bool keys_are_pressed(const std::vector<KeySym>& keys, const char* keymap = nullptr)
 {
     if (keys.size() == 0)
@@ -35,7 +61,6 @@ static inline bool keys_are_pressed(const std::vector<KeySym>& keys, const char*
     if (init_x11())
     {
         char keys_return[32];
-        size_t pressed = 0;
 
         auto libx11 = get_libx11();
         if (keymap)
@@ -43,17 +68,43 @@ static inline bool keys_are_pressed(const std::vector<KeySym>& keys, const char*
         else
             libx11->XQueryKeymap(get_xdisplay(), keys_return);
 
+        auto is_pressed = [&](KeySym ks) {
+            KeyCode kc = libx11->XKeysymToKeycode(get_xdisplay(), ks);
+            return kc && !!(keys_return[kc >> 3] & (1 << (kc & 7)));
+        };
+
+        bool all_pressed = true;
         for (KeySym ks : keys) {
-            KeyCode kc2 = libx11->XKeysymToKeycode(get_xdisplay(), ks);
-
-            bool isPressed = !!(keys_return[kc2 >> 3] & (1 << (kc2 & 7)));
-
-            if (isPressed)
-                pressed++;
+            if (!is_pressed(ks)) {
+                all_pressed = false;
+                break;
+            }
         }
 
-        if (pressed == keys.size()) {
-            return true;
+        if (all_pressed) {
+            // Reject matches with extra modifiers held, so e.g. a plain F12
+            // binding does not also fire on Shift+F12.
+            bool extra_modifier = false;
+            for (KeySym mod : modifier_keysyms()) {
+                KeyCode mod_kc = libx11->XKeysymToKeycode(get_xdisplay(), mod);
+                if (!mod_kc || !(keys_return[mod_kc >> 3] & (1 << (mod_kc & 7))))
+                    continue;
+
+                bool bound = false;
+                for (KeySym ks : keys) {
+                    if (is_modifier_keysym(ks) &&
+                        libx11->XKeysymToKeycode(get_xdisplay(), ks) == mod_kc) {
+                        bound = true;
+                        break;
+                    }
+                }
+                if (!bound) {
+                    extra_modifier = true;
+                    break;
+                }
+            }
+            if (!extra_modifier)
+                return true;
         }
     }
     #endif
@@ -63,18 +114,28 @@ static inline bool keys_are_pressed(const std::vector<KeySym>& keys, const char*
 #elif defined(_WIN32)
 #include <windows.h>
 static inline bool keys_are_pressed(const std::vector<KeySym>& keys, const char* keymap = nullptr) {
-    size_t pressed = 0;
+    if (keys.empty())
+        return false;
 
     for (KeySym ks : keys) {
-        if (GetAsyncKeyState(ks) & 0x8000)
-            pressed++;
+        if (!(GetAsyncKeyState(ks) & 0x8000))
+            return false;
     }
 
-    if (pressed > 0 && pressed == keys.size()) {
-        return true;
+    static const KeySym modifiers[] = {
+        VK_LSHIFT, VK_RSHIFT,
+        VK_LCONTROL, VK_RCONTROL,
+        VK_LMENU, VK_RMENU,
+        VK_LWIN, VK_RWIN
+    };
+    for (KeySym mod : modifiers) {
+        if (!(GetAsyncKeyState(mod) & 0x8000))
+            continue;
+        if (std::find(keys.begin(), keys.end(), mod) == keys.end())
+            return false;
     }
 
-    return false;
+    return true;
 }
 #endif
 
