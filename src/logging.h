@@ -104,5 +104,7 @@ extern std::string os, cpu, gpu, ram, kernel, driver, cpusched;
 extern bool sysInfoFetched;
 
 std::string exec(std::string command);
+// Fill os, cpu, kernel, ram, cpusched (platform backend)
+void get_system_info();
 
 #endif //MANGOHUD_LOGGING_H
