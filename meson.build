@@ -332,7 +332,7 @@ endif
 subdir('mangohud-next/legacy_gpu_wrapper')
 subdir('src')
 
-if get_option('include_doc')
+if get_option('include_doc') or get_option('mangohudctl') or get_option('with_mangohud_next')
   subdir('data')
 endif
 
