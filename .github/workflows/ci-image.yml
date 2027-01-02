@@ -33,16 +33,22 @@ jobs:
         GH_TOKEN: ${{ github.token }}
         PUBLISH: ${{ github.repository == 'flightlessmango/MangoHud' && github.ref == 'refs/heads/master' && github.event_name != 'pull_request' }}
       run: |
+        inputs=$(sha256sum build_deps.sh .github/ci/Dockerfile .github/ci/install-deps.sh | sha256sum | cut -d ' ' -f 1)
         if [ "${ACT:-}" = true ]; then
           image=mangohud-ci:local
-          tar -c build_deps.sh .github/ci/Dockerfile .github/ci/install-deps.sh |
-            docker build --progress=plain --pull --file .github/ci/Dockerfile --tag "$image" -
+          cached=$(docker image inspect "$image" --format '{{index .Config.Labels "org.mangohud.ci.inputs"}}' 2>/dev/null || true)
+          if [ "$cached" = "$inputs" ]; then
+            echo "Reusing $image with unchanged inputs"
+          else
+            tar -c build_deps.sh .github/ci/Dockerfile .github/ci/install-deps.sh |
+              docker build --progress=plain --pull --label "org.mangohud.ci.inputs=$inputs" \
+                --file .github/ci/Dockerfile --tag "$image" -
+          fi
           echo "image=$image" >> "$GITHUB_OUTPUT"
           exit 0
         fi
         image="ghcr.io/flightlessmango/mangohud-ci:latest"
         if [ "$PUBLISH" = true ]; then
-          inputs=$(sha256sum build_deps.sh .github/ci/Dockerfile .github/ci/install-deps.sh | sha256sum | cut -d ' ' -f 1)
           digest=$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}' 2>/dev/null || true)
           if [ -n "$digest" ]; then
             published=$(docker buildx imagetools inspect "${image%:*}@$digest" --format '{{json .Image}}' |
