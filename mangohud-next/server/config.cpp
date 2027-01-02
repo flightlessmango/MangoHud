@@ -470,6 +470,9 @@ std::optional<std::string> Config::set_option(std::string_view key, const std::s
         return "output cannot be changed at runtime (yet)";
     }
 
+    if (key == "layer_output")
+        return "layer_output requires a server restart";
+
     std::optional<Value> value;
     try {
         const auto node = spec->second.type == String ? YAML::Node(text) : YAML::Load(text);

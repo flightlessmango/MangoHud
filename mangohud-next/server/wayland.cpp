@@ -95,8 +95,10 @@ int64_t Wayland::render_device(const std::string& display_name)
 }
 
 Wayland::Wayland(IPCServer* ipc_, std::string display_name_)
-    : display_name(std::move(display_name_)), ipc(ipc_),
-      ctx(wayland_ctx_listener{.data = this, .global = on_registry_global})
+    : display_name(std::move(display_name_)),
+      output_name(ipc_->server->config->get<std::string>("layer_output")), ipc(ipc_),
+      ctx(wayland_ctx_listener{.data = this, .global = on_registry_global,
+                               .global_remove = on_registry_remove})
 {
     display = wl_display_connect(display_name.empty() ? nullptr : display_name.c_str());
     if (!display) {
@@ -108,6 +110,22 @@ Wayland::Wayland(IPCServer* ipc_, std::string display_name_)
     if (!globals || !globals->compositor || !layer_shell) {
         SPDLOG_DEBUG("wayland: failed to initialize globals");
         return;
+    }
+
+    wl_output* target = nullptr;
+    if (!output_name.empty()) {
+        if (wl_display_roundtrip_queue(display, globals->queue) < 0)
+            return;
+        for (const auto& output : outputs) {
+            SPDLOG_DEBUG("wayland: available output {} display={}", output->name, display_name);
+            if (output->name == output_name) {
+                target = output->proxy;
+                selected_output = output->id;
+            }
+        }
+        if (!target)
+            SPDLOG_WARN("wayland: output '{}' unavailable on '{}', using compositor placement",
+                        output_name, display_name);
     }
 
     surface = wl_create_surface(*globals);
@@ -134,7 +152,7 @@ Wayland::Wayland(IPCServer* ipc_, std::string display_name_)
     }
 
     layer_surface = zwlr_layer_shell_v1_get_layer_surface(
-        layer_shell, surface, nullptr, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "mangohud");
+        layer_shell, surface, target, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "mangohud");
     if (!layer_surface ||
         zwlr_layer_surface_v1_add_listener(layer_surface, &layer_listener, this) != 0)
         return;
@@ -197,6 +215,7 @@ Wayland::~Wayland()
     if (layer_shell)
         zwlr_layer_shell_v1_destroy(layer_shell);
 
+    outputs.clear();
     if (display)
         wl_display_disconnect(display);
 }
@@ -295,11 +314,38 @@ void Wayland::on_registry_global(void* data, wl_globals&, wl_registry* registry,
                                  uint32_t name, const char* interface, uint32_t version)
 {
     auto* self = static_cast<Wayland*>(data);
+    if (!self->output_name.empty() && version >= 4 &&
+        std::strcmp(interface, wl_output_interface.name) == 0) {
+        auto output = std::make_unique<Output>();
+        output->id = name;
+        output->proxy = static_cast<wl_output*>(wl_registry_bind(registry, name, &wl_output_interface, 4));
+        static const wl_output_listener listener = {
+            .geometry = [](void*, wl_output*, int32_t, int32_t, int32_t, int32_t,
+                           int32_t, const char*, const char*, int32_t) {},
+            .mode = [](void*, wl_output*, uint32_t, int32_t, int32_t, int32_t) {},
+            .done = [](void*, wl_output*) {},
+            .scale = [](void*, wl_output*, int32_t) {},
+            .name = [](void* data, wl_output*, const char* name) {
+                static_cast<Output*>(data)->name = name;
+            },
+            .description = [](void*, wl_output*, const char*) {},
+        };
+        if (wl_output_add_listener(output->proxy, &listener, output.get()) == 0)
+            self->outputs.push_back(std::move(output));
+    }
     if (std::strcmp(interface, wl_shm_interface.name) == 0)
         self->shm = static_cast<wl_shm*>(wl_registry_bind(registry, name, &wl_shm_interface, 1));
     if (std::strcmp(interface, zwlr_layer_shell_v1_interface.name) == 0)
         self->layer_shell = static_cast<zwlr_layer_shell_v1*>(
             wl_registry_bind(registry, name, &zwlr_layer_shell_v1_interface, std::min(version, 4u)));
+}
+
+void Wayland::on_registry_remove(void* data, wl_globals&, uint32_t name)
+{
+    auto* self = static_cast<Wayland*>(data);
+    if (self->selected_output == name)
+        self->quit.store(true, std::memory_order_release);
+    std::erase_if(self->outputs, [name](const auto& output) { return output->id == name; });
 }
 
 void Wayland::on_layer_configure(void* data, zwlr_layer_surface_v1* surface,

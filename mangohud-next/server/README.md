@@ -54,6 +54,19 @@ The config file is watched while MangoHud Next is running. Changes are reloaded 
 | `fps_limit` | number | `0` | FPS limit sent to connected clients. `0` disables the limiter. |
 | `no_display` | boolean | `false` | Hide all HUD windows on the server. Recreate the buffer pool, publish transparent frames, then pause HUD rendering while metrics continue. |
 | `output` | string | `inject` | `inject`: graphics API injection; `app`: application Wayland subsurface; `layer`: Wayland layer-shell. Gamescope always uses `layer`. |
+| `layer_output` | string | empty | Output name for layer-shell placement, e.g. `DP-1`. Empty or unavailable names use compositor-selected placement. Restart the server after changing it. |
+
+### `layer_output`
+
+```yaml
+options:
+  output: layer
+  layer_output: DP-1
+```
+
+Use `wayland-info` to list output names on the compositor displaying the HUD.
+Gamescope exposes only one output to the HUD, so `layer_output` provides no
+additional output selection there. The HUD stays inside Gamescope.
 
 ## Runtime options
 

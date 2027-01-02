@@ -50,6 +50,13 @@ public:
                      std::shared_ptr<Renderer::Resources> resources);
 
 private:
+    struct Output {
+        uint32_t id;
+        wl_output* proxy;
+        std::string name;
+        ~Output() { wl_output_release(proxy); }
+    };
+
     struct ImportedBuffer {
         std::shared_ptr<Renderer::Resources> resources;
         wl_buffer_slot slot;
@@ -79,6 +86,7 @@ private:
     static void on_buffer_release(void* data, wl_buffer* buffer);
     static void on_registry_global(void* data, wl_globals&, wl_registry* registry,
                                    uint32_t name, const char* interface, uint32_t version);
+    static void on_registry_remove(void* data, wl_globals&, uint32_t name);
     static void on_layer_configure(void* data, zwlr_layer_surface_v1* surface,
                                    uint32_t serial, uint32_t width, uint32_t height);
     static void on_layer_closed(void* data, zwlr_layer_surface_v1*);
@@ -98,6 +106,9 @@ private:
     };
 
     std::string display_name;
+    std::string output_name;
+    std::vector<std::unique_ptr<Output>> outputs;
+    uint32_t selected_output = 0;
     IPCServer* ipc;
     std::unique_ptr<ActiveSet> active;
     std::vector<std::shared_ptr<ImportedBuffer>> retired;

@@ -185,6 +185,7 @@ private:
         {"fps_limit", Spec{Double, 0.0}},
         {"no_display", Spec{Bool, false}},
         {"output", Spec{String, std::string("inject")}},
+        {"layer_output", Spec{String, std::string()}},
         {"remember_focus", Spec{Bool, false}},
     };
 
