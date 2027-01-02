@@ -128,6 +128,10 @@ class HudElements{
         void convert_colors(const struct overlay_params& params);
         struct hud_colors {
             bool update;
+            /* set when the surface is HDR: the CPU-side conversion in
+             * convert_colors() maps the configured colors through the
+             * surface's transfer function instead of using them as-is. */
+            bool convert;
             ImVec4 cpu,
                 gpu,
                 vram,
