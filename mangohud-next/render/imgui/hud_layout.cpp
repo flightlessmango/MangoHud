@@ -66,6 +66,14 @@ struct MeasuredCell {
     HudCellLayout layout;
 };
 
+static bool right_aligned_text(const MeasuredCell& cell) {
+    const auto* text = std::get_if<TextCell>(cell.layout.cell);
+    if (!text || !text->data.empty())
+        return false;
+    const auto align = text->style.align;
+    return align == CellAlign::Right || (align == CellAlign::Default && cell.column > 0);
+}
+
 static MeasuredCell measure_cell(const Cell& cell, int column, int cols, const hudTable& table,
                                  Font& fonts, ImFont* face, std::string_view font_path,
                                  const std::vector<bool>& reserve_overrides) {
@@ -125,8 +133,8 @@ static MeasuredCell measure_cell(const Cell& cell, int column, int cols, const h
             measured.numeric = !text->unit.empty() ||
                                (text->text.find_first_of("0123456789") != std::string::npos &&
                                 text->text.find_first_not_of("0123456789.+-") == std::string::npos);
-            if (measured.numeric)
-                measured.value_width = advance(text->text, font, size) + outline_space * 2.0f;
+            measured.value_width = std::max(measured.value_width,
+                                            advance(text->text, font, size) + outline_space * 2.0f);
             const bool reserve_value = style.value_reserve_override ||
                                        (!reserve_overrides[column + measured.span - 1] &&
                                         (!text->unit.empty() || (column > 0 && measured.numeric)));
@@ -206,7 +214,7 @@ static void position_text(MeasuredCell& cell, float unit_slot = 0.0f) {
     const float y = layout.content.Min.y + (layout.content.GetHeight() - cell.text_size.y) * 0.5f;
     for (auto& run : layout.text)
         run.pos += ImVec2(x, y);
-    if (align == CellAlign::Right && cell.numeric) {
+    if (right_aligned_text(cell) && !layout.text.empty()) {
         auto& value = layout.text[0];
         const float right =
             layout.content.Max.x - outline_space - (unit_slot > 0.0f ? unit_slot + unit_gap : 0.0f);
@@ -295,7 +303,7 @@ HudLayout layout_hud(const hudTable& table, Font& fonts, std::string_view inheri
             const float inset = cell.padding * 2.0f + cell.left + cell.right;
             widths[c] = std::max(widths[c], cell.minimum.x + inset);
             column_insets[c] = std::max(column_insets[c], inset);
-            if (cell.numeric)
+            if (right_aligned_text(cell))
                 value_widths[c] = std::max(value_widths[c], cell.value_width);
         }
     for (int c = 0; c < cols; c++)
@@ -310,11 +318,9 @@ HudLayout layout_hud(const hudTable& table, Font& fonts, std::string_view inheri
                 float available = 0.0f;
                 for (int c = cell.column; c < cell.column + span; c++)
                     available += widths[c] + (c + 1 < cell.column + span ? gaps[c] : 0.0f);
-                const auto align = hud_cell_style(*cell.layout.cell).align;
                 const float unit = unit_widths[cell.column + span - 1];
                 float minimum = cell.minimum.x;
-                if (cell.numeric &&
-                    (align == CellAlign::Right || (align == CellAlign::Default && cell.column > 0)))
+                if (right_aligned_text(cell))
                     minimum = std::max(minimum,
                                        cell.value_width + (unit > 0.0f ? unit_gap + unit : 0.0f));
                 const float required = minimum + cell.padding * 2.0f + cell.left + cell.right;
