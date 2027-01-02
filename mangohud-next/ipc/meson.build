@@ -4,11 +4,6 @@ sdbus_dep = dependency('basu')
 ipc_inc = include_directories('.')
 
 ipc_abi_inputs = files(
-  'client.h',
-  'ipc.h',
-  'ipc_client.h',
-  '../render/colors.h',
-  'protocol.h',
   'client.cpp',
   'ipc.cpp',
   'ipc_client.cpp',
@@ -19,8 +14,8 @@ ipc_abi_hash = custom_target(
   input: ipc_abi_inputs,
   output: 'ipc_abi_hash.h',
   command: [
-    'sh', '-c',
-    'hash=$(cat "$@" | sha256sum | cut -c1-16); printf "#pragma once\n\n#define MANGOHUD_IPC_ABI_HASH 0x%sULL\n" "$hash" > "$0"',
+    prog_python,
+    files('abi_hash.py'),
     '@OUTPUT@',
     '@INPUT@',
   ],
