@@ -146,8 +146,8 @@ static void populate_gpu_metrics(MetricGroup& group, const std::string& name,
     group["JUNCTION_TEMP"] = {gpu_metrics.junction_temperature, "°C"};
     group["CORE_CLOCK"] = {gpu_metrics.core_clock, "MHz"};
     group["VOLTAGE"] = {gpu_metrics.voltage, "mV"};
-    group["POWER"] = {(int)gpu_metrics.power_usage, "W"};
-    group["POWER_LIMIT"] = {(int)gpu_metrics.power_limit, "W"};
+    group["POWER"] = {gpu_metrics.power_usage, "W"};
+    group["POWER_LIMIT"] = {gpu_metrics.power_limit, "W"};
     group["FAN_SPEED"] = {gpu_metrics.fan_speed, gpu_metrics.fan_rpm ? "RPM" : "%"};
 }
 
