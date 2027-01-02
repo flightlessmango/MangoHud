@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <mutex>
 #include <string_view>
 #include <unordered_map>
@@ -22,6 +23,15 @@ class WaylandColorTracker {
     std::unordered_map<const void*, Description> descriptions;
     std::unordered_map<const void*, const void*> managed_surfaces;
     std::unordered_map<const void*, SurfaceState> surfaces;
+    std::atomic<size_t> pending_changes{0};
+
+    void set_pending(SurfaceState& surface, Description description) {
+        surface.pending = description;
+        if (!surface.changed) {
+            surface.changed = true;
+            ++pending_changes;
+        }
+    }
 
     void forget_locked(const void* proxy) {
         creators.erase(proxy);
@@ -29,13 +39,16 @@ class WaylandColorTracker {
         auto managed = managed_surfaces.find(proxy);
         if (managed != managed_surfaces.end()) {
             auto surface = surfaces.find(managed->second);
-            if (surface != surfaces.end()) {
-                surface->second.pending = {};
-                surface->second.changed = true;
-            }
+            if (surface != surfaces.end())
+                set_pending(surface->second, {});
             managed_surfaces.erase(managed);
         }
-        surfaces.erase(proxy);
+        auto surface = surfaces.find(proxy);
+        if (surface != surfaces.end()) {
+            if (surface->second.changed)
+                --pending_changes;
+            surfaces.erase(surface);
+        }
         std::erase_if(managed_surfaces, [proxy](const auto& item) {
             return item.second == proxy;
         });
@@ -48,11 +61,25 @@ public:
         descriptions.clear();
         managed_surfaces.clear();
         surfaces.clear();
+        pending_changes = 0;
     }
 
     void forget(const void* proxy) {
         std::lock_guard lock(m);
         forget_locked(proxy);
+    }
+
+    void commit(const void* proxy) {
+        if (!pending_changes.load(std::memory_order_relaxed))
+            return;
+
+        std::lock_guard lock(m);
+        auto it = surfaces.find(proxy);
+        if (it != surfaces.end() && it->second.changed) {
+            it->second.current = it->second.pending;
+            it->second.changed = false;
+            --pending_changes;
+        }
     }
 
     HDR::State status(const void* surface) {
@@ -93,6 +120,12 @@ public:
 
     void observe(std::string_view iface, std::string_view request,
                  const void* proxy, const void* result, const wl_argument* args) {
+        if (iface == "wl_surface" && request != "destroy") {
+            if (request == "commit")
+                commit(proxy);
+            return;
+        }
+
         std::lock_guard lock(m);
         if (request == "destroy") {
             forget_locked(proxy);
@@ -127,17 +160,9 @@ public:
             auto& surface = surfaces[it->second];
             if (request == "set_image_description" && args) {
                 auto description = descriptions.find(args[0].o);
-                surface.pending = description == descriptions.end() ? Description{} : description->second;
-                surface.changed = true;
+                set_pending(surface, description == descriptions.end() ? Description{} : description->second);
             } else if (request == "unset_image_description") {
-                surface.pending = {};
-                surface.changed = true;
-            }
-        } else if (iface == "wl_surface" && request == "commit") {
-            auto it = surfaces.find(proxy);
-            if (it != surfaces.end() && it->second.changed) {
-                it->second.current = it->second.pending;
-                it->second.changed = false;
+                set_pending(surface, {});
             }
         }
     }

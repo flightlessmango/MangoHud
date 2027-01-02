@@ -146,7 +146,7 @@ inline size_t wl_marshal_arguments_from_va_list(const wl_message* message,
     return count;
 }
 
-using marshal_observer_fn = void (*)(const wl_interface*, const wl_message*, wl_proxy*, wl_proxy*, const wl_argument*);
+using marshal_observer_fn = void (*)(const wl_interface*, uint32_t, wl_proxy*, wl_proxy*, const wl_argument*);
 
 inline wl_proxy* wl_marshal_forward_flags(marshal_array_flags_fn real,
                                           wl_proxy* proxy, uint32_t opcode,
@@ -165,6 +165,6 @@ inline wl_proxy* wl_marshal_forward_flags(marshal_array_flags_fn real,
     if (result)
         wl_marshal_register_interface(interface);
     if (observer)
-        observer(proxy_interface, message, proxy, result, argc ? args.data() : nullptr);
+        observer(proxy_interface, opcode, proxy, result, argc ? args.data() : nullptr);
     return result;
 }

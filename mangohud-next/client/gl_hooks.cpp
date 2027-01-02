@@ -61,13 +61,21 @@ struct EGLDisplayInfo {
 
 static Collection<EGLDisplayInfo> egl_displays;
 
-static void observe_color_request(const wl_interface* iface, const wl_message* message,
+static void observe_color_request(const wl_interface* iface, uint32_t opcode,
                                   wl_proxy* proxy, wl_proxy* result, const wl_argument* args) {
-    if (!iface || !message)
+    if (!iface || opcode >= static_cast<uint32_t>(iface->method_count))
         return;
+    if (iface == &wl_surface_interface || std::strcmp(iface->name, "wl_surface") == 0) {
+        if (opcode == WL_SURFACE_COMMIT)
+            wayland_color_tracker.commit(proxy);
+        else if (opcode == WL_SURFACE_DESTROY)
+            wayland_color_tracker.forget(proxy);
+        return;
+    }
+
     const std::string_view name = iface->name;
-    if (name == "wl_surface" || name.starts_with("wp_color_") || name.starts_with("wp_image_description"))
-        wayland_color_tracker.observe(name, message->name, proxy, result, args);
+    if (name.starts_with("wp_color_") || name.starts_with("wp_image_description"))
+        wayland_color_tracker.observe(name, iface->methods[opcode].name, proxy, result, args);
 }
 
 static void limit_fps() {
@@ -632,12 +640,10 @@ EXPORT_C_(wl_proxy*) wl_proxy_marshal_array_flags(wl_proxy* proxy, uint32_t opco
         wayland->request_commit_presentation_feedback(proxy);
 
     const auto* proxy_interface = wl_marshal_proxy_interface_for(proxy);
-    const auto* message = proxy_interface && opcode < static_cast<uint32_t>(proxy_interface->method_count)
-        ? &proxy_interface->methods[opcode] : nullptr;
     auto* result = real ? real(proxy, opcode, interface, version, flags, args) : nullptr;
     if (result)
         wl_marshal_register_interface(interface);
-    observe_color_request(proxy_interface, message, proxy, result, args);
+    observe_color_request(proxy_interface, opcode, proxy, result, args);
     return result;
 }
 
