@@ -1,11 +1,7 @@
 name: param check
 
 on:
-  push:
-    paths:
-      - 'src/overlay_params.h'
-      - 'README.md'
-      - 'data/MangoHud.conf'
+  workflow_dispatch:
 
 jobs:
   param-check:

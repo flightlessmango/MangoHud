@@ -18,6 +18,9 @@ static void parse_command(overlay_params &params,
    if (!strncmp(cmd, "hud", cmdlen)) {
       get_params()->no_display = !get_params()->no_display;
    } else if (!strncmp(cmd, "logging", cmdlen)) {
+      auto logger = get_logger();
+      if (!logger)
+         return;
       if (param && param[0])
       {
          int value = atoi(param);

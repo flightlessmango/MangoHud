@@ -35,13 +35,28 @@ IPCClient::IPCClient(Backend api_) : api(api_){
         waylandDisplay = display;
 }
 
+void IPCClient::set_client_info(ClientInfo info) {
+    std::lock_guard lock(client_info_mtx);
+    client_info = std::move(info);
+}
+
+IPCClient::ClientInfo IPCClient::get_client_info() const {
+    std::lock_guard lock(client_info_mtx);
+    return client_info;
+}
+
 void IPCClient::start(int image_count) {
+    if (started.load(std::memory_order_acquire))
+        return;
+
+    std::lock_guard lock(thread_mtx);
     if (thread.joinable())
         return;
 
     quit.store(false);
     buffer_size = image_count;
     thread = std::thread([this] { bus_thread(); });
+    started.store(true, std::memory_order_release);
 }
 
 int IPCClient::on_config(sd_bus_message* m, void* userdata, sd_bus_error*) {
@@ -93,8 +108,9 @@ int IPCClient::on_dmabuf(sd_bus_message* m, void* userdata, sd_bus_error*) {
 
     int r = sd_bus_message_read(
         m,
-        "ttuuutttuu",
+        "txtuuutttuu",
         &fdinfo.generation,
+        &fdinfo.render_minor,
         &fdinfo.modifier,
         &fdinfo.dmabuf_offset,
         &fdinfo.stride,
@@ -312,7 +328,7 @@ void IPCClient::run_bus() {
         const auto remaining = next_flush - Clock::now();
         const auto timeout = std::max<int64_t>(0,
             std::chrono::ceil<std::chrono::microseconds>(remaining).count());
-        r = sd_bus_wait(bus, static_cast<uint64_t>(timeout));
+        r = work_signal.wait(bus, static_cast<uint64_t>(timeout));
         if (r < 0 && r != -EINTR) {
             if (!quit.load())
                 SPDLOG_ERROR("IPC wait failed: {}", strerror(-r));
@@ -348,8 +364,10 @@ void IPCClient::bus_thread() {
 }
 
 void IPCClient::stop() {
+    std::lock_guard lock(thread_mtx);
     quit.store(true);
     if (thread.joinable()) thread.join();
+    started.store(false, std::memory_order_release);
 }
 
 bool IPCClient::on_connect() {
@@ -364,17 +382,17 @@ bool IPCClient::on_connect() {
 
         int32_t raw_api = static_cast<int32_t>(api);
         uint64_t abi_hash = MANGOHUD_IPC_ABI_HASH;
+        const auto info = get_client_info();
 
         r = sd_bus_message_append(
             msg,
-            "tsxiisssbb",
+            "tsxiissbb",
             abi_hash,
-            pEngineName.c_str(),
-            int64_t(renderMinor),
+            info.engineName.c_str(),
+            render_minor.load(std::memory_order_relaxed),
             (buffer_size),
             raw_api,
-            vulkanDriver.c_str(),
-            gpuName.c_str(),
+            info.vulkanDriver.c_str(),
             waylandDisplay.c_str(),
             static_cast<int>(gamescopeSession),
             static_cast<int>(waylandSurface)
@@ -497,10 +515,11 @@ int IPCClient::push_queue() {
         }
 
         // TODO: Separate focus and HDR status updates from frame samples to keep frame messages lightweight.
-        r = sd_bus_message_append(m, "bi", static_cast<int>(x11_focused.load()),
-                                  static_cast<int32_t>(hdr_status.load()));
+        r = sd_bus_message_append(m, "biix", static_cast<int>(x11_focused.load()),
+                                  static_cast<int32_t>(hdr_status.load()), anti_lag_status.load(),
+                                  render_minor.load(std::memory_order_relaxed));
         if (r < 0) {
-            SPDLOG_ERROR("push_queue: append focus and HDR status {} ({})", r, strerror(-r));
+            SPDLOG_ERROR("push_queue: append client state {} ({})", r, strerror(-r));
             sd_bus_message_unref(m);
             return r;
         }
@@ -749,6 +768,8 @@ bool IPCClient::should_disable()
         int excluded = 0;
         uint64_t server_hash = 0;
         int result = sd_bus_open_user(&bus);
+        if (result >= 0)
+            result = sd_bus_set_method_call_timeout(bus, 100'000);
         if (result >= 0)
             result = sd_bus_call_method(bus, kBusName, kObjPath, kIface,
                                        "preflight", nullptr, &reply,

@@ -75,7 +75,13 @@ public:
         if (!enabled)
             return 0.0f;
 
-        tracefs_iterate_raw_events(tep, instance, nullptr, 0, records_walk, this);
+        // Every read opens, maps and closes the trace buffer of each CPU.
+        auto now = std::chrono::steady_clock::now();
+        if (now - last_read >= gpu_metrics_update_period) {
+            tracefs_iterate_raw_events(tep, instance, nullptr, 0, records_walk, this);
+            last_read = now;
+        }
+
         return static_cast<float>(bytes) / (1024.0f * 1024.0f * 1024.0f);
     }
 
@@ -84,6 +90,7 @@ private:
     struct tracefs_instance* instance = nullptr;
     struct tep_handle* tep = nullptr;
     unsigned long long bytes = 0;
+    std::chrono::steady_clock::time_point last_read;
     bool enabled = false;
 
     static int records_walk(struct tep_event*, struct tep_record* record, int, void* context)

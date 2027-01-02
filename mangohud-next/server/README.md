@@ -22,26 +22,25 @@ service and D-Bus activation entry pass `--stop-on-idle`.
 
 ## Configuration Format
 
-The config file is YAML. `options` is optional. A layout can be defined as `hud.windows`, or as `hud_table` for a single default window.
+The config file is YAML. `options` is optional. Define the layout with a top-level `windows` list.
 
 ```yaml
 options:
   font_size: 24
   fps_limit: 0.0
-  output: app
+  output: inject
 
-hud:
-  windows:
-    - position: [10, 10]
-      background: true
-      table:
-        padding: 8
-        col_gap: 8
-        rows:
-          - [ {text: GPU}, {value: [GPU, 0, LOAD]} ]
+windows:
+  - position: [10, 10]
+    background: true
+    table:
+      padding: 8
+      col_gap: 8
+      rows:
+        - [ {text: GPU}, {value: [GPU, 0, LOAD]} ]
 ```
 
-`hud_table.rows` is required when using the single-window form. `hud.windows[].table.rows` is required when using the window form.
+Each window requires `table.rows`. Existing configs using `hud.windows` or `hud_table` still work. Use either `windows` or `hud.windows` in a file.
 
 The config file is watched while MangoHud Next is running. Changes are reloaded automatically when the file timestamp or size changes.
 
@@ -49,11 +48,12 @@ The config file is watched while MangoHud Next is running. Changes are reloaded 
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
+| `cpu_sensor` | string | `""` | Read CPU temperature from this hwmon sensor instead of auto-detecting one, as `<hwmon name>,<input file>`, e.g. `cpuss0_2,temp3_input`. Falls back to auto-detection if it isn't found. |
 | `font` | string | `default` | Font-file path, or `default` for the bundled font. |
 | `font_size` | integer | `24` | HUD font size. Currently parsed by the config system for renderer use. |
 | `fps_limit` | number | `0` | FPS limit sent to connected clients. `0` disables the limiter. |
 | `no_display` | boolean | `false` | Hide all HUD windows on the server. Recreate the buffer pool, publish transparent frames, then pause HUD rendering while metrics continue. |
-| `output` | string | `app` | `layer`: Wayland layer-shell; `app`: application Wayland subsurface; `inject`: graphics API injection. Plain X11 falls back to `inject`. Gamescope always uses `layer`. |
+| `output` | string | `inject` | `inject`: graphics API injection; `app`: application Wayland subsurface; `layer`: Wayland layer-shell. Gamescope always uses `layer`. |
 
 ## Runtime options
 
@@ -84,7 +84,7 @@ busctl --user call io.mangohud.socket /io/mangohud/socket io.mangohud.socket1 to
 
 ## Hud Windows
 
-Each entry in `hud.windows` defines one hud window.
+Each entry in `windows` defines one hud window.
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -134,10 +134,14 @@ excluding its unit, to reduce resizing as values change. Set `0` to reserve
 only the content’s actual width. Explicit reservations override automatic
 reservations in the same column; all cells still fit their content.
 
-`separator: true` draws a line at the cell's right edge. A string such as
-`separator: "/"` is centered between cells, with space reserved to fit it.
-Use `separator_color` (default white) and `separator_thickness` (lines only,
-default `1`) to customize it.
+`separator: true` draws a divider at the cell's right edge. A string such as
+`separator: "/"` is centered between cells. Use `separator_color` (default
+white) and `separator_thickness` (lines only, default `1`) to customize it.
+
+`border` paints one or more cell edges without changing cell size or spacing.
+Use `border: bottom` for one edge or `border: [top, bottom, left, right]` for
+several. Use `border_color` (default white) and `border_thickness` (default
+`1`) to customize the stroke.
 
 `font_size` sets an exact size for a cell. `font_scale` scales the HUD default font size for that cell. If both are set, `font_size` is used.
 
@@ -151,13 +155,14 @@ Use `format` with an ordered list of metric references in `values` to combine
 values and literal text into one cell:
 
 ```yaml
-hud_table:
-  rows:
-    - - text: RAM
-      - format: "%.1f / %.1f"
-        unit: GiB
-        values: [[RAM, USED], [RAM, TOTAL]]
-        align: right
+windows:
+  - table:
+      rows:
+        - - text: RAM
+          - format: "%.1f / %.1f"
+            unit: GiB
+            values: [[RAM, USED], [RAM, TOTAL]]
+            align: right
 ```
 
 This displays `7.2 / 31.0 GiB` in one cell. The template uses printf syntax.
@@ -178,23 +183,31 @@ value: [CPU, LOAD]
 value: [GPU, 0, LOAD]
 ```
 
-Single-name references, such as FPS, use metrics from the current application. Two-item references use a metric group and key, such as `[RAM, USED]`. GPU metrics are indexed, so use the three-item form, such as `[GPU, 0, LOAD]`. CPU metrics support both aggregate and per-core references. Per-core references use a three-item form like GPU metrics `[CPU, 0, FREQ]`, while aggregate metrics use the two-item references such as `[CPU, LOAD]`.
+Single-name references, such as FPS, use metrics from the current application. Two-item references use a metric group and key, such as `[RAM, USED]`. GPU metrics accept indices from 0 to 9 or `ACTIVE`. `[GPU, 0, LOAD]` selects a fixed GPU. `[GPU, ACTIVE, LOAD]` follows the application’s GPU and leaves the value empty if its index is unknown or outside that range. CPU metrics support both aggregate and per-core references. Per-core references use a three-item form like GPU metrics `[CPU, 0, FREQ]`, while aggregate metrics use the two-item references such as `[CPU, LOAD]`.
+
+`GPU_NAME` is an alias for `[GPU, ACTIVE, NAME]`.
 
 Available metrics currently include:
 
 | Reference | Keys |
 | --- | --- |
-| `[GPU, index, KEY]` | `NAME`, `LOAD`, `VRAM_USED`, `GTT_USED`, `VRAM_TOTAL`, `VRAM_CLOCK`, `VRAM_TEMP`, `TEMP`, `JUNCTION_TEMP`, `CORE_CLOCK`, `VOLTAGE`, `POWER`, `POWER_LIMIT`, `FAN_SPEED`, `PROCESS_LOAD`, `PROCESS_VRAM_USED`, `PROCESS_GTT_USED` |
+| `[GPU, 0–9 or ACTIVE, KEY]` | `NAME`, `LOAD`, `VRAM_USED`, `GTT_USED`, `VRAM_TOTAL`, `VRAM_CLOCK`, `VRAM_TEMP`, `TEMP`, `JUNCTION_TEMP`, `CORE_CLOCK`, `VOLTAGE`, `POWER`, `POWER_LIMIT`, `FAN_SPEED`, `PROCESS_LOAD`, `PROCESS_VRAM_USED`, `PROCESS_GTT_USED` |
 | `[CPU, index, KEY]` | `LOAD`, `FREQ` |
 | `[CPU, KEY]` | `LOAD`, `MAX_LOAD`, `FREQ`, `TEMP`, `POWER`, `UNCORE_POWER` |
-| `[RAM, KEY]` | `USED`, `TOTAL`, `SWAP_USED` |
-| `KEY` | `ENGINE_NAME`, `VULKAN_DRIVER`, `HDR`, `RESOLUTION`, `FPS`, `FRAMETIME`, `FRAMETIME_MIN`, `FRAMETIME_MAX`, `FRAMETIMES`, `REFRESH_FPS`, `REFRESH_FRAMETIME`, `REFRESH_FRAMETIME_MIN`, `REFRESH_FRAMETIME_MAX`, `REFRESH_FRAMETIMES`, `APP_FPS`, `APP_FRAMETIME`, `APP_FRAMETIME_MIN`, `APP_FRAMETIME_MAX`, `APP_FRAMETIMES`, `HUD_FPS`, `HUD_FRAMETIME`, `HUD_FRAMETIME_MIN`, `HUD_FRAMETIME_MAX`, `HUD_FRAMETIMES` |
+| `[RAM, KEY]` | `USED`, `TOTAL`, `SWAP_USED`, `TEMP` |
+| `KEY` | `ENGINE_NAME`, `VULKAN_DRIVER`, `HDR`, `ANTI_LAG`, `RESOLUTION`, `FPS`, `FRAMETIME`, `FRAMETIME_MIN`, `FRAMETIME_MAX`, `FRAMETIMES`, `REFRESH_FPS`, `REFRESH_FRAMETIME`, `REFRESH_FRAMETIME_MIN`, `REFRESH_FRAMETIME_MAX`, `REFRESH_FRAMETIMES`, `APP_FPS`, `APP_FRAMETIME`, `APP_FRAMETIME_MIN`, `APP_FRAMETIME_MAX`, `APP_FRAMETIMES`, `HUD_FPS`, `HUD_FRAMETIME`, `HUD_FRAMETIME_MIN`, `HUD_FRAMETIME_MAX`, `HUD_FRAMETIMES` |
+
+`ANTI_LAG` reports `ON` or `OFF` from AMD Anti-Lag or NVIDIA Reflex low-latency
+mode updates. It defaults to `OFF` unless an enabled mode is observed.
 
 `NAME` uses `amdgpu.ids` for AMD and NVML for NVIDIA, falling back to `pci.ids`
 or the device IDs.
 
 `UNCORE_POWER` reports power from the RAPL domain named `uncore`. Its scope
 depends on the hardware; it should not be assumed to represent GPU-only power.
+
+`[RAM, TEMP]` is the hottest DDR5 module reported by the `spd5118` hwmon
+driver. It is left empty when no module has a readable sensor.
 
 `FRAMETIME_MIN` and `FRAMETIME_MAX` report the minimum and maximum frametime in
 milliseconds over the same roughly 500 ms sample window as `FPS` and `FRAMETIME`.
@@ -207,11 +220,12 @@ cumulative number of rendered frames received by the server.
 `HDR` reports the application's color space as `HDR`, `SDR`, or `UNKNOWN`.
 
 ```yaml
-hud_table:
-  rows:
-    - [ {text: "Min frametime"}, {value: FRAMETIME_MIN, precision: 2} ]
-    - [ {text: "Max frametime"}, {value: FRAMETIME_MAX, precision: 2} ]
-    - [ {text: HDR}, {value: HDR} ]
+windows:
+  - table:
+      rows:
+        - [ {text: "Min frametime"}, {value: FRAMETIME_MIN, precision: 2} ]
+        - [ {text: "Max frametime"}, {value: FRAMETIME_MAX, precision: 2} ]
+        - [ {text: HDR}, {value: HDR} ]
 ```
 
 Some single-name references are backed by small shell commands:
@@ -240,33 +254,34 @@ Some single-name references are backed by small shell commands:
 options:
   font_size: 24
   fps_limit: 0.0
-  output: app
+  output: inject
 
-hud_table:
-  rows:
-    - [ {text: GPU, color: "2e9762FF", font_scale: 0.75},
-        {value: [GPU, 0, LOAD], unit: "%"},
-        {value: [GPU, 0, TEMP]}
-      ]
+windows:
+  - table:
+      rows:
+        - [ {text: GPU, color: "2e9762FF", font_scale: 0.75},
+            {value: [GPU, 0, LOAD], unit: "%"},
+            {value: [GPU, 0, TEMP]}
+          ]
 
-    - [ null,
-        {value: [GPU, 0, CORE_CLOCK]},
-        {value: [GPU, 0, POWER]}
-      ]
+        - [ null,
+            {value: [GPU, 0, CORE_CLOCK]},
+            {value: [GPU, 0, POWER]}
+          ]
 
-    - [ {text: CPU, color: "2e97cbFF"},
-        {value: [CPU, LOAD], unit: "%"},
-        {value: [CPU, TEMP]}
-      ]
+        - [ {text: CPU, color: "2e97cbFF"},
+            {value: [CPU, LOAD], unit: "%"},
+            {value: [CPU, TEMP]}
+          ]
 
-    - [ {text: VULKAN, color: "eb5b5bFF"},
-        {value: FPS},
-        {value: FRAMETIME, precision: 2}
-      ]
+        - [ {text: VULKAN, color: "eb5b5bFF"},
+            {value: FPS},
+            {value: FRAMETIME, precision: 2}
+          ]
 
-    - [ {graph: FRAMETIMES} ]
+        - [ {graph: FRAMETIMES} ]
 
-    - [ {text: Kernel},
-        {exec: "uname -r"}
-      ]
+        - [ {text: Kernel},
+            {exec: "uname -r"}
+          ]
 ```

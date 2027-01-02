@@ -26,7 +26,8 @@ enum ExportMethod : int32_t {
 
 class Renderer {
 public:
-    Renderer(MangoHudServer* server, Client* client, int64_t render_minor, int buffer_size);
+    Renderer(MangoHudServer* server, Client* client, int64_t render_minor, int buffer_size,
+             bool allow_opaque);
     ~Renderer();
 
     static constexpr ExportMethod default_method = DMABUF_VULKAN;
@@ -66,6 +67,7 @@ private:
     Client* client = nullptr;
     int64_t render_minor = -1;
     int buffer_size = 0;
+    bool allow_opaque = false;
     std::mutex m;
     uint32_t w = 500;
     uint32_t h = 500;

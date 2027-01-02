@@ -9,9 +9,47 @@
 #include <cstdlib>
 #include <iterator>
 
+static std::array<uint8_t, 16> device_uuid()
+{
+    if (!glXGetCurrentContext())
+        return {};
+
+    const auto* version = reinterpret_cast<const char*>(glGetString(GL_VERSION));
+    if (!version || version[0] < '3')
+        return {};
+
+    GLint extension_count = 0;
+    glGetIntegerv(GL_NUM_EXTENSIONS, &extension_count);
+    bool has_memory_object = false;
+    for (GLint i = 0; i < extension_count; ++i) {
+        const auto* extension = reinterpret_cast<const char*>(glGetStringi(GL_EXTENSIONS, i));
+        if (extension && std::strcmp(extension, "GL_EXT_memory_object") == 0) {
+            has_memory_object = true;
+            break;
+        }
+    }
+    if (!has_memory_object)
+        return {};
+
+    const auto get_device = reinterpret_cast<PFNGLGETUNSIGNEDBYTEI_VEXTPROC>(
+        glXGetProcAddressARB(reinterpret_cast<const GLubyte*>("glGetUnsignedBytei_vEXT")));
+    if (!get_device)
+        return {};
+
+    GLint count = 0;
+    glGetIntegerv(GL_NUM_DEVICE_UUIDS_EXT, &count);
+    if (count != 1)
+        return {};
+
+    std::array<uint8_t, GL_UUID_SIZE_EXT> uuid{};
+    get_device(GL_DEVICE_UUID_EXT, 0, uuid.data());
+    return uuid;
+}
+
 GLX::GLX() {
     p_glCreateMemoryObjectsEXT = (PFNGLCREATEMEMORYOBJECTSEXTPROC)glx_gp("glCreateMemoryObjectsEXT");
     p_glDeleteMemoryObjectsEXT = (PFNGLDELETEMEMORYOBJECTSEXTPROC)glx_gp("glDeleteMemoryObjectsEXT");
+    p_glMemoryObjectParameterivEXT = (PFNGLMEMORYOBJECTPARAMETERIVEXTPROC)glx_gp("glMemoryObjectParameterivEXT");
     p_glImportMemoryFdEXT      = (PFNGLIMPORTMEMORYFDEXTPROC)glx_gp("glImportMemoryFdEXT");
     p_glTexStorageMem2DEXT     = (PFNGLTEXSTORAGEMEM2DEXTPROC)glx_gp("glTexStorageMem2DEXT");
 }
@@ -98,7 +136,8 @@ bool GLX::import_dmabuf(const Fdinfo& fdinfo, GLuint& tex, GLuint& memobj, int f
 }
 
 bool GLX::import_opaque_fd(GLuint tex, const Fdinfo& fdinfo, GLuint& memobj, int f) {
-    if (!p_glCreateMemoryObjectsEXT || !p_glImportMemoryFdEXT || !p_glTexStorageMem2DEXT) {
+    if (!p_glCreateMemoryObjectsEXT || !p_glMemoryObjectParameterivEXT ||
+        !p_glImportMemoryFdEXT || !p_glTexStorageMem2DEXT) {
         fprintf(stderr, "missing GL_EXT_memory_object_fd procs\n");
         return false;
     }
@@ -112,6 +151,10 @@ bool GLX::import_opaque_fd(GLuint tex, const Fdinfo& fdinfo, GLuint& memobj, int
 
     p_glCreateMemoryObjectsEXT(1, &memobj);
     if (drain_gl_errors("glCreateMemoryObjectsEXT")) return false;
+
+    const GLint dedicated = GL_TRUE;
+    p_glMemoryObjectParameterivEXT(memobj, GL_DEDICATED_MEMORY_OBJECT_EXT, &dedicated);
+    if (drain_gl_errors("glMemoryObjectParameterivEXT")) return false;
 
     glBindTexture(GL_TEXTURE_2D, tex);
     if (drain_gl_errors("glBindTexture")) return false;
@@ -180,71 +223,98 @@ static bool framebuffer_encodes_srgb(GLint fbo) {
 }
 
 EGL::EGL() {
-    auto g_libEGL = dlopen("libEGL.so.1", RTLD_LAZY | RTLD_LOCAL);
-    if (!g_libEGL) {
-        fprintf(stderr, "dlopen libEGL failed: %s\n", dlerror());
-        return;
+    p_eglCreateImageKHR = reinterpret_cast<PFNEGLCREATEIMAGEKHRPROC>(
+        eglGetProcAddress("eglCreateImageKHR"));
+    p_glEGLImageTargetTexture2DOES = reinterpret_cast<PFNGLEGLIMAGETARGETTEXTURE2DOESPROC>(
+        eglGetProcAddress("glEGLImageTargetTexture2DOES"));
+    p_eglQueryDmaBufModifiersEXT = reinterpret_cast<PFNEGLQUERYDMABUFMODIFIERSEXTPROC>(
+        eglGetProcAddress("eglQueryDmaBufModifiersEXT"));
+}
+
+static int64_t render_minor_for_uuid(const std::array<uint8_t, 16>& uuid)
+{
+    if (uuid == std::array<uint8_t, 16>{})
+        return -1;
+
+    const auto query_devices = reinterpret_cast<PFNEGLQUERYDEVICESEXTPROC>(
+        eglGetProcAddress("eglQueryDevicesEXT"));
+    const auto query_string = reinterpret_cast<PFNEGLQUERYDEVICESTRINGEXTPROC>(
+        eglGetProcAddress("eglQueryDeviceStringEXT"));
+    const auto query_binary = reinterpret_cast<PFNEGLQUERYDEVICEBINARYEXTPROC>(
+        eglGetProcAddress("eglQueryDeviceBinaryEXT"));
+    if (!query_devices || !query_string || !query_binary)
+        return -1;
+
+    EGLint count = 0;
+    if (!query_devices(0, nullptr, &count) || count <= 0)
+        return -1;
+
+    std::vector<EGLDeviceEXT> devices(count);
+    if (!query_devices(count, devices.data(), &count))
+        return -1;
+
+    for (EGLint i = 0; i < count; ++i) {
+        const auto device = devices[i];
+        const char* extensions = query_string(device, EGL_EXTENSIONS);
+        if (!extensions || !std::strstr(extensions, "EGL_EXT_device_persistent_id") ||
+            !std::strstr(extensions, "EGL_EXT_device_drm_render_node"))
+            continue;
+
+        std::array<uint8_t, 16> egl_uuid{};
+        EGLint size = 0;
+        if (!query_binary(device, EGL_DEVICE_UUID_EXT, egl_uuid.size(), egl_uuid.data(), &size) ||
+            size != static_cast<EGLint>(egl_uuid.size()) || egl_uuid != uuid)
+            continue;
+
+        const char* path = query_string(device, EGL_DRM_RENDER_NODE_FILE_EXT);
+        if (path) {
+            const auto render_minor = render_minor_from_path(path);
+            if (render_minor >= 0) {
+                SPDLOG_DEBUG("GLX UUID matched EGL renderD{}", render_minor);
+                return render_minor;
+            }
+        }
     }
 
-    dlerror();
-    real_eglGetProcAddress =
-        (__eglMustCastToProperFunctionPointerType (*)(const char*))dlsym(g_libEGL, "eglGetProcAddress");
-    const char* err = dlerror();
-    if (err || !real_eglGetProcAddress) {
-        fprintf(stderr, "dlsym eglGetProcAddress failed: %s\n", err ? err : "unknown");
-        real_eglGetProcAddress = nullptr;
-        return;
-    }
+    return -1;
+}
 
-    p_eglCreateImageKHR             = (PFNEGLCREATEIMAGEKHRPROC)real_eglGetProcAddress("eglCreateImageKHR");
-    p_eglDestroyImageKHR            = (PFNEGLDESTROYIMAGEKHRPROC)real_eglGetProcAddress("eglDestroyImageKHR");
-    p_glEGLImageTargetTexture2DOES  = (PFNGLEGLIMAGETARGETTEXTURE2DOESPROC)real_eglGetProcAddress("glEGLImageTargetTexture2DOES");
-    p_eglQueryDeviceStringEXT       = (PFNEGLQUERYDEVICESTRINGEXTPROC)real_eglGetProcAddress("eglQueryDeviceStringEXT");
-    p_eglQueryDisplayAttribEXT      = (PFNEGLQUERYDISPLAYATTRIBEXTPROC)real_eglGetProcAddress("eglQueryDisplayAttribEXT");
-    p_eglQueryDeviceStringEXT       = (PFNEGLQUERYDEVICESTRINGEXTPROC)real_eglGetProcAddress("eglQueryDeviceStringEXT");
-    p_eglQueryDisplayAttribEXT      = (PFNEGLQUERYDISPLAYATTRIBEXTPROC)real_eglGetProcAddress("eglQueryDisplayAttribEXT");
-    p_eglQueryDeviceStringEXT       = (PFNEGLQUERYDEVICESTRINGEXTPROC)real_eglGetProcAddress("eglQueryDeviceStringEXT");
-    p_eglGetPlatformDisplayEXT      = (PFNEGLGETPLATFORMDISPLAYEXTPROC)real_eglGetProcAddress("eglGetPlatformDisplayEXT");
-    p_eglQueryDmaBufModifiersEXT    = (PFNEGLQUERYDMABUFMODIFIERSEXTPROC)real_eglGetProcAddress("eglQueryDmaBufModifiersEXT");
-    p_eglQueryDevicesEXT            = (PFNEGLQUERYDEVICESEXTPROC)real_eglGetProcAddress("eglQueryDevicesEXT");
+std::shared_ptr<CtxRes> GLX::ctx()
+{
+    const auto context = glXGetCurrentContext();
+    if (!context)
+        return {};
+
+    auto res = contexts.fetch_or_add(&CtxRes::glx_context, context);
+    if (!res->render_minor)
+        res->render_minor = render_minor_for_uuid(device_uuid());
+    return res;
 }
 
 int64_t EGL::renderer(EGLDisplay dpy) {
-    if (dpy == EGL_NO_DISPLAY)
-        dpy = eglGetCurrentDisplay();
-    if (dpy == EGL_NO_DISPLAY)
+    static const auto query_display = reinterpret_cast<PFNEGLQUERYDISPLAYATTRIBEXTPROC>(
+        eglGetProcAddress("eglQueryDisplayAttribEXT"));
+    static const auto query_string = reinterpret_cast<PFNEGLQUERYDEVICESTRINGEXTPROC>(
+        eglGetProcAddress("eglQueryDeviceStringEXT"));
+    if (!query_display || !query_string)
         return -1;
-
-    if (!p_eglQueryDisplayAttribEXT || !p_eglQueryDeviceStringEXT)
-        return -1;
-
-    if (!eglInitialize(dpy, NULL, NULL)) {
-        printf("eglInitialize failed, err=0x%04x\n", eglGetError());
-        return -1;
-    }
 
     EGLAttrib dev_attrib = 0;
-    if (!p_eglQueryDisplayAttribEXT(dpy, EGL_DEVICE_EXT, &dev_attrib)) {
+    if (!query_display(dpy, EGL_DEVICE_EXT, &dev_attrib)) {
         printf("eglQueryDisplayAttribEXT(EGL_DEVICE_EXT) failed, err=0x%04x\n", eglGetError());
         return -1;
     }
 
     EGLDeviceEXT dev = (EGLDeviceEXT)dev_attrib;
-    const char *render = p_eglQueryDeviceStringEXT(dev, EGL_DRM_RENDER_NODE_FILE_EXT);
+    const char *render = query_string(dev, EGL_DRM_RENDER_NODE_FILE_EXT);
     if (!render)
         return -1;
 
     return render_minor_from_path(render);
 }
 
-EGLDisplay EGL::import_dmabuf(const Fdinfo& fdinfo, GLuint& tex, EGLImageKHR& image, int f, Display* xdpy) {
+EGLDisplay EGL::import_dmabuf(const Fdinfo& fdinfo, GLuint& tex, EGLImageKHR& image, int f) {
     EGLDisplay dpy = eglGetCurrentDisplay();
-
-    // if (dpy == EGL_NO_DISPLAY)
-    //     dpy = display_from_device_for_modifier(fdinfo.fourcc, fdinfo.modifier);
-
-    // if (dpy == EGL_NO_DISPLAY && xdpy)
-    //     dpy = display_from_glx(xdpy);
 
     if (dpy == EGL_NO_DISPLAY) return dpy;
 
@@ -301,62 +371,6 @@ EGLDisplay EGL::import_dmabuf(const Fdinfo& fdinfo, GLuint& tex, EGLImageKHR& im
     }
 
     return dpy;
-}
-
-EGLDisplay EGL::display_from_glx(Display* xdpy) {
-    if (!xdpy)
-        return EGL_NO_DISPLAY;
-
-    EGLDisplay dpy = EGL_NO_DISPLAY;
-    dpy = p_eglGetPlatformDisplayEXT(EGL_PLATFORM_X11_EXT, reinterpret_cast<void*>(xdpy), nullptr);
-    if (dpy == EGL_NO_DISPLAY) dpy = eglGetDisplay(reinterpret_cast<EGLNativeDisplayType>(xdpy));
-
-    if (!eglInitialize(dpy, nullptr, nullptr)) {
-        SPDLOG_ERROR("eglInitialize failed: 0x{:x}", eglGetError());
-        return EGL_NO_DISPLAY;
-    }
-
-    return dpy;
-}
-
-EGLDisplay EGL::display_from_device_for_modifier(uint32_t fourcc, uint64_t modifier) {
-    if (!p_eglQueryDevicesEXT || !p_eglGetPlatformDisplayEXT)
-        return EGL_NO_DISPLAY;
-
-    EGLint count = 0;
-    if (!p_eglQueryDevicesEXT(0, nullptr, &count) || count <= 0)
-        return EGL_NO_DISPLAY;
-
-    std::vector<EGLDeviceEXT> devices(count);
-    if (!p_eglQueryDevicesEXT(count, devices.data(), &count))
-        return EGL_NO_DISPLAY;
-
-    for (EGLint i = 0; i < count; i++) {
-        EGLDisplay dpy = p_eglGetPlatformDisplayEXT(
-            EGL_PLATFORM_DEVICE_EXT,
-            devices[i],
-            nullptr
-        );
-
-        if (dpy == EGL_NO_DISPLAY)
-            continue;
-
-        if (!eglInitialize(dpy, nullptr, nullptr))
-            continue;
-
-        SPDLOG_INFO(
-            "EGLDevice[{}] vendor: {}",
-            i,
-            eglQueryString(dpy, EGL_VENDOR)
-        );
-
-        if (display_supports_modifier(dpy, fourcc, modifier))
-            return dpy;
-
-        eglTerminate(dpy);
-    }
-
-    return EGL_NO_DISPLAY;
 }
 
 // static const char* safe_str(const GLubyte* s) {
@@ -433,100 +447,69 @@ bool EGL::display_supports_modifier(EGLDisplay dpy, uint32_t fourcc, uint64_t mo
     return false;
 }
 
-OverlayGL::OverlayGL(Display* xdpy_, std::shared_ptr<IPCClient> ipc_) : xdpy(xdpy_), ipc(ipc_) {
+OverlayGL::OverlayGL(std::shared_ptr<IPCClient> ipc_) : ipc(std::move(ipc_)) {
     SPDLOG_DEBUG("OpenGL overlay init");
     glx = std::make_unique<GLX>();
     egl = std::make_unique<EGL>();
 
-    int64_t renderer = -1;
-    if (!xdpy)
-        renderer = egl->renderer();
-
-    if (renderer >= 0)
-        SPDLOG_DEBUG("OpenGL renderer: renderD{} (egl)", renderer);
-    else
-        SPDLOG_DEBUG("OpenGL renderer: unknown");
-
     if (!ipc->waylandSurface) {
-        ipc->renderMinor = renderer;
-        ipc->pEngineName = pEngineName;
-        if (const GLubyte* gpu_name = glGetString(GL_RENDERER))
-            ipc->gpuName = clean_gpu_name(reinterpret_cast<const char*>(gpu_name));
+        auto info = ipc->get_client_info();
+        info.engineName = pEngineName;
+        ipc->set_client_info(std::move(info));
     }
     ipc->start(4);
 }
 
-CtxRes* OverlayGL::get_ctx() {
-    {
-        auto r = glx->ctx();
-         if (r) {
-            if (r->inited)
-                return r;
-
-            program(r);
-            vao_vbo(r);
-            create_cache(r, w, h);
-            r->inited = true;
-            return r;
-        }
-    }
-
-    {
-        auto r = egl->ctx();
-        if (r) {
-            if (r->inited)
-                return r;
-
-            program(r);
-            vao_vbo(r);
-            create_cache(r, w, h);
-            r->inited = true;
-            return r;
-        }
-    }
-
-    return nullptr;
-}
-
-void OverlayGL::draw() {
-    if (!ipc->connected.load())
+void OverlayGL::draw(CtxRes* c) {
+    if (!ipc->connected.load() || !c)
         return;
 
     GLState s;
-    CtxRes* c = nullptr;
-    c = get_ctx();
-    uint64_t generation = ipc->import_generation.load(std::memory_order_acquire);
-    bool do_import = generation != imported_generation;
-    if (do_import) {
-        if (!c)
-            return;
+    if (!c->inited) {
+        program(c);
+        vao_vbo(c);
+        create_cache(c, w, h);
+        c->inited = true;
+    }
 
+    uint64_t generation = ipc->import_generation.load(std::memory_order_acquire);
+    if (generation != imported_generation && generation != fdinfo.generation) {
         std::lock_guard lock(ipc->m);
         generation = ipc->import_generation.load(std::memory_order_acquire);
-        if (generation != imported_generation) {
+        if (generation != imported_generation && generation != fdinfo.generation) {
             fdinfo = std::move(ipc->fdinfo);
             ipc->fdinfo = {};
-        } else {
-            do_import = false;
         }
     }
 
+    if (fdinfo.opaque_size && (c->render_minor < 0 || c->render_minor != fdinfo.render_minor))
+        return;
+
+    const bool do_import = generation != imported_generation;
     if (do_import) {
         current_slot = -1;
 
         if (fdinfo.dmabuf_buffer.empty()) {
             ipc->clear_frames();
             c->dmabufs.clear();
+            c->buffer_generation = 0;
             inited = false;
             imported_generation = generation;
             return;
         }
+    }
 
+    if (do_import || (inited && c->buffer_generation != generation)) {
         c->dmabufs.clear();
+        c->buffer_generation = 0;
         for (size_t i = 0; i < fdinfo.dmabuf_buffer.size(); i++) {
             auto buf = std::make_unique<dmabuf>();
             if (!import_dmabuf(buf.get(), fdinfo.dmabuf_buffer[i], fdinfo.opaque_buffer[i])) {
                 c->dmabufs.clear();
+                if (!do_import) {
+                    c->buffer_generation = generation;
+                    return;
+                }
                 fdinfo = {};
                 inited = false;
                 ipc->clear_frames();
@@ -535,15 +518,18 @@ void OverlayGL::draw() {
             }
             c->dmabufs.push_back(std::move(buf));
         }
-        ipc->clear_frames();
-        imported_generation = generation;
-        inited = true;
+        c->buffer_generation = generation;
+        if (do_import) {
+            ipc->clear_frames();
+            imported_generation = generation;
+            inited = true;
 
-        for (int slot = 0; slot < std::ssize(fdinfo.dmabuf_buffer); slot++)
-            release_slot_to_server(ipc.get(), slot, fdinfo.dmabuf_buffer[slot].get());
+            for (int slot = 0; slot < std::ssize(fdinfo.dmabuf_buffer); slot++)
+                release_slot_to_server(ipc.get(), slot, fdinfo.dmabuf_buffer[slot].get());
+        }
     }
 
-    if (!inited)
+    if (!inited || c->dmabufs.empty())
         return;
 
     if (current_slot == -1)
@@ -559,9 +545,6 @@ void OverlayGL::draw() {
         // TODO: split GL release fencing from image transport.
         release_fence(ipc.get(), slot, fdinfo.dmabuf_buffer[slot].get());
     }
-
-    if (!c)
-        return;
 
     const int surfW = s.saved.viewport[2];
     const int surfH = s.saved.viewport[3];

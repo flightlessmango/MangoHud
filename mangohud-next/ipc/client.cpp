@@ -41,7 +41,7 @@ static std::string resolve_wayland_display(pid_t pid, const char* display)
 static OutputMode configured_output_mode(MangoHudServer* server)
 {
     if (!server || !server->config)
-        return OutputMode::App;
+        return OutputMode::Inject;
 
     const auto& output = server->config->get<std::string>("output");
     if (output == "app")
@@ -52,7 +52,28 @@ static OutputMode configured_output_mode(MangoHudServer* server)
         return OutputMode::Inject;
 
     SPDLOG_ERROR("invalid output mode '{}', expected 'app', 'layer' or 'inject'", output);
-    return OutputMode::App;
+    return OutputMode::Inject;
+}
+
+void Client::update_active_gpu(int64_t minor)
+{
+    if (minor == app_render_minor)
+        return;
+
+    int idx = -1;
+    if (minor >= 0 && server && server->metrics) {
+        const auto gpus = server->available_gpus();
+        for (size_t i = 0; i < gpus.size(); ++i) {
+            if (gpus[i]->render_minor == minor) {
+                idx = static_cast<int>(i);
+                break;
+            }
+        }
+    }
+
+    SPDLOG_DEBUG("client {} render minor changed from {} to {} (GPU index {})", pid, app_render_minor, minor, idx);
+    app_render_minor = minor;
+    active_gpu_index.store(idx, std::memory_order_relaxed);
 }
 
 Client::Client(pid_t pid_, IPCServer* ipc_, MangoHudServer* server_, sd_bus* bus_)
@@ -130,7 +151,7 @@ void Client::dbus_thread() {
         process_work();
         if (stop.load() || !active.load())
             break;
-        r = sd_bus_wait(bus, 10000);
+        r = work_signal.wait(bus, 10000);
         if (r < 0 && r != -EINTR) {
             SPDLOG_DEBUG("client bus wait failed: {} ({})", r, strerror(-r));
             break;
@@ -186,23 +207,22 @@ int Client::on_connect(sd_bus_message* m, void* userdata, sd_bus_error* ret_erro
 
     const char* engine = "";
     const char* vulkan_driver = "";
-    const char* gpu_name = "";
     const char* wayland_display = "";
     int64_t render_minor = -1;
     int buffer_size = 0;
     int32_t raw_api = 0;
     int gamescope_session = 0;
     int wayland_surface = 0;
-    r = sd_bus_message_read(m, "sxiisssbb", &engine, &render_minor, &buffer_size, &raw_api,
-                            &vulkan_driver, &gpu_name, &wayland_display, &gamescope_session, &wayland_surface);
+    r = sd_bus_message_read(m, "sxiissbb", &engine, &render_minor, &buffer_size, &raw_api,
+                            &vulkan_driver, &wayland_display, &gamescope_session, &wayland_surface);
     if (r < 0) {
-        SPDLOG_ERROR("on_connect read(sxiisssbb) {} ({})", r, strerror(-r));
+        SPDLOG_ERROR("on_connect read(sxiissbb) {} ({})", r, strerror(-r));
         self->set_dead();
         return false;
     }
     self->pEngineName = engine;
     self->vulkanDriver = vulkan_driver;
-    self->gpuName = gpu_name;
+    self->update_active_gpu(render_minor);
     self->wayland_display = resolve_wayland_display(self->pid, wayland_display);
     const auto client_wayland_display = self->wayland_display;
     if (gamescope_session) {
@@ -249,7 +269,10 @@ int Client::on_connect(sd_bus_message* m, void* userdata, sd_bus_error* ret_erro
             SPDLOG_DEBUG("wayland: feedback render minor={} display={}", renderer, self->wayland_display);
         }
     }
-    self->renderer = std::make_unique<Renderer>(self->server, self.get(), render_minor, buffer_size);
+    const bool allow_opaque = static_cast<Backend>(raw_api) == Backend::GLX &&
+                              self->output_mode == OutputMode::Inject;
+    self->renderer = std::make_unique<Renderer>(self->server, self.get(), render_minor,
+                                                buffer_size, allow_opaque);
 
     self->send_config();
 
@@ -280,14 +303,14 @@ int Client::resolution(sd_bus_message* m, void* userdata, sd_bus_error*) {
 }
 
 void Client::send_dmabuf(const std::vector<BufferSet>& buffers, uint32_t width, uint32_t height,
-                         ExportMethod method, uint64_t generation)
+                         ExportMethod method, uint64_t generation, int64_t render_minor)
 {
     if (output_mode == OutputMode::Layer) {
         send_dmabuf_wayland(buffers, width, height, method);
         return;
     }
 
-    send_dmabuf_ipc(buffers, width, height, method, generation);
+    send_dmabuf_ipc(buffers, width, height, method, generation, render_minor);
 }
 
 void Client::send_dmabuf_wayland(const std::vector<BufferSet>& buffers, uint32_t width, uint32_t height,
@@ -307,7 +330,7 @@ void Client::send_dmabuf_wayland(const std::vector<BufferSet>& buffers, uint32_t
 }
 
 void Client::send_dmabuf_ipc(const std::vector<BufferSet>& buffers, uint32_t width, uint32_t height,
-                             ExportMethod method, uint64_t generation)
+                             ExportMethod method, uint64_t generation, int64_t render_minor)
 {
     if (buffers.empty()) {
         SPDLOG_ERROR("renderer: failed to export buffers, no buffers available");
@@ -349,8 +372,8 @@ void Client::send_dmabuf_ipc(const std::vector<BufferSet>& buffers, uint32_t wid
     if (!self)
         return;
 
-    post([self, generation, modifier, offset, stride, fourcc, plane_size, opaque_size,
-          opaque_offset, resolution, fds = std::move(fds)]() {
+    post([self, generation, render_minor, modifier, offset, stride, fourcc, plane_size,
+          opaque_size, opaque_offset, resolution, fds = std::move(fds)]() {
         SPDLOG_DEBUG("sending dmabuf");
         sd_bus_message* msg = nullptr;
         int ret = sd_bus_message_new_signal(self->bus, &msg, kObjPath, kIface, "dmabuf");
@@ -362,8 +385,9 @@ void Client::send_dmabuf_ipc(const std::vector<BufferSet>& buffers, uint32_t wid
 
         ret = sd_bus_message_append(
             msg,
-            "ttuuutttuu",
+            "txtuuutttuu",
             generation,
+            render_minor,
             modifier,
             offset,
             stride,
@@ -483,9 +507,12 @@ int Client::frame_samples(sd_bus_message* m, void* userdata, sd_bus_error* ret_e
 
     int x11_focused = 0;
     int32_t hdr_status = -1;
-    int r = sd_bus_message_read(m, "bi", &x11_focused, &hdr_status);
-    if (r <= 0 || hdr_status < -1 || hdr_status > 1) {
-        SPDLOG_ERROR("frame_samples: invalid focus or HDR status ({})", r);
+    int32_t anti_lag_status = -1;
+    int64_t render_minor = -1;
+    int r = sd_bus_message_read(m, "biix", &x11_focused, &hdr_status, &anti_lag_status, &render_minor);
+    if (r <= 0 || hdr_status < -1 || hdr_status > 1 || anti_lag_status < -1 || anti_lag_status > 1 ||
+        render_minor < -1) {
+        SPDLOG_ERROR("frame_samples: invalid client state ({})", r);
         return r < 0 ? r : -EINVAL;
     }
     std::vector<std::string> focused_seats;
@@ -524,6 +551,7 @@ int Client::frame_samples(sd_bus_message* m, void* userdata, sd_bus_error* ret_e
     self->focused_seats = std::move(focused_seats);
     self->x11_focused = x11_focused;
     self->hdr = HDR{static_cast<HDR::State>(hdr_status)};
+    self->anti_lag_status = anti_lag_status;
     for (;;) {
         uint8_t type_raw = 0;
         uint64_t seq = 0, t_ns = 0;
@@ -542,6 +570,9 @@ int Client::frame_samples(sd_bus_message* m, void* userdata, sd_bus_error* ret_e
     }
 
     r = sd_bus_message_exit_container(m);
+    if (r < 0)
+        return r;
+    self->update_active_gpu(render_minor);
     return sd_bus_reply_method_return(m, "");
 }
 

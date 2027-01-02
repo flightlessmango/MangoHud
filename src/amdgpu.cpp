@@ -377,7 +377,8 @@ void AMDGPU::metrics_polling_thread() {
 
 	while (!stop_thread) {
 #ifndef TEST_ONLY
-		if (get_params()->no_display && !logger->is_active())
+		const auto logger = get_logger();
+		if (get_params()->no_display && (!logger || !logger->is_active()))
 			usleep(100000);
 		else
 #endif

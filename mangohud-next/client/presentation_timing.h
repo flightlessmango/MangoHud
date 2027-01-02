@@ -57,6 +57,7 @@ struct presentation_timing {
     struct Report {
         VkPastPresentationTimingEXT value;
         std::array<VkPresentStageTimeEXT, 4> stages;
+        Request request{};
     };
     std::deque<Report> application_reports;
     std::deque<Report> collected_reports;

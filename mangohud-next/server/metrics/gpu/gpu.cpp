@@ -202,14 +202,6 @@ GPU::GPU(
     name(gpu_name(vendor_id, device_id, drm_node)),
     worker_thread_name(thread_name) {}
 
-int GPU::renderer() const {
-    return render_minor;
-}
-
-GPU::~GPU() {
-    stop_polling();
-}
-
 void GPU::add_pid(pid_t pid) {
     {
         std::unique_lock lock(process_metrics_mutex);
@@ -305,6 +297,15 @@ void GPU::request_polling() {
 
     stop_thread = false;
     start_thread_worker();
+}
+
+void GPU::request_process_vram() {
+    last_process_vram_request = std::chrono::steady_clock::now();
+}
+
+bool GPU::process_vram_requested() const {
+    // Long enough to cover a client that polls get_clients every few seconds.
+    return std::chrono::steady_clock::now() - last_process_vram_request.load() < 10s;
 }
 
 void GPU::stop_polling() {

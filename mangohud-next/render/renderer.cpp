@@ -7,7 +7,9 @@
 #include "vulkan_ctx.h"
 #include "../ipc/client.h"
 #include "../server/server.h"
+#include "../utils/mesa/os_time.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <iterator>
 #include <mutex>
@@ -57,10 +59,13 @@ bool Renderer::Resources::init_method(int64_t render_minor, int buffer_size, uin
         vk = server->vk(render_minor);
         if (!vk)
             return false;
+        if (opaque && vk->renderer != render_minor)
+            return false;
 
         if (!vk->init_client(buffers, cmd_pool, w, h, size, opaque))
             return false;
 
+        SPDLOG_DEBUG("Using {} export on renderD{}", opaque ? "opaque FD" : "DMA-BUF", vk->renderer);
         vk->init_imgui();
         return true;
     };
@@ -116,11 +121,13 @@ Renderer::Resources::~Resources()
         egl->destroy_client(buffers);
 }
 
-Renderer::Renderer(MangoHudServer* server_, Client* client_, int64_t render_minor_, int buffer_size_)
+Renderer::Renderer(MangoHudServer* server_, Client* client_, int64_t render_minor_, int buffer_size_,
+                   bool allow_opaque_)
     : server(server_),
       client(client_),
       render_minor(render_minor_),
-      buffer_size(buffer_size_)
+      buffer_size(buffer_size_),
+      allow_opaque(allow_opaque_)
 {
     hidden = server->config->hide_hud.load();
     apply_method_or_next(default_method);
@@ -208,7 +215,10 @@ bool Renderer::apply_method(ExportMethod method)
         std::lock_guard lock(frame_m);
         frame_queue.clear();
     }
-    next->generation = client->buffer_generation.fetch_add(1, std::memory_order_relaxed) + 1;
+    const auto generation = std::max<uint64_t>(os_time_get_nano(),
+        client->buffer_generation.load(std::memory_order_relaxed) + 1);
+    client->buffer_generation.store(generation, std::memory_order_relaxed);
+    next->generation = generation;
     resources = std::move(next);
     if (hidden && !hide_hud())
         return false;
@@ -219,6 +229,8 @@ bool Renderer::apply_method(ExportMethod method)
 bool Renderer::apply_method_or_next(ExportMethod method)
 {
     for (int32_t next = static_cast<int32_t>(method); next < static_cast<int32_t>(COUNT); next++) {
+        if (next == OPAQUE_VULKAN && (!allow_opaque || render_minor < 0))
+            continue;
         if (apply_method(static_cast<ExportMethod>(next)))
             return true;
     }
@@ -247,7 +259,8 @@ void Renderer::send_dmabuf()
     if (!client || !resources)
         return;
 
-    client->send_dmabuf(resources->buffers, w, h, resources->method, resources->generation);
+    const auto minor = resources->vk ? resources->vk->renderer : resources->egl->renderer;
+    client->send_dmabuf(resources->buffers, w, h, resources->method, resources->generation, minor);
 }
 
 void Renderer::run()

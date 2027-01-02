@@ -1,4 +1,5 @@
 #pragma once
+#include "work_signal.h"
 #include <array>
 #include <deque>
 #include "imgui.h"
@@ -24,6 +25,7 @@ class Layer;
 
 struct Fdinfo {
     uint64_t generation = 0;
+    int64_t render_minor = -1;
     uint64_t modifier = 0;
     uint32_t dmabuf_offset = 0;
     uint32_t stride = 0;
@@ -49,10 +51,16 @@ public:
     Fdinfo fdinfo;
     std::atomic<float> fps_limit{0};
     std::atomic<uint32_t> refresh_ns{7'000'000};
-    int64_t renderMinor = -1;
-    std::string pEngineName;
-    std::string vulkanDriver;
-    std::string gpuName;
+    std::atomic<int64_t> render_minor{-1};
+    std::atomic<HDR::State> hdr_status{HDR::State::Unknown};
+    struct ClientInfo {
+        std::string engineName;
+        std::string vulkanDriver;
+    };
+
+    void set_client_info(ClientInfo info);
+    ClientInfo get_client_info() const;
+
     std::string waylandDisplay;
     bool inject_output() const { return inject_output_.load(std::memory_order_acquire); }
     bool layer_output() const { return layer_output_.load(std::memory_order_acquire); }
@@ -88,6 +96,7 @@ public:
     }
 
     std::atomic<bool> x11_focused{false};
+    std::atomic<int32_t> anti_lag_status{-1};
 
     bool set_focused_seats(std::vector<std::string> seats) {
         std::lock_guard lock(focused_seats_mtx);
@@ -102,7 +111,6 @@ public:
     static bool is_incompatible() { return incompatible.load(); }
     bool on_connect();
     void send_resolution(uint32_t width, uint32_t height);
-    void set_hdr_status(HDR::State status) { hdr_status.store(status); }
     void send_spdlog(const int level, const char* file, const int line, const std::string& text);
     void send_import_failed();
     void send_semaphores(std::vector<int> sema);
@@ -142,12 +150,16 @@ public:
     }
 
 private:
+    mutable std::mutex client_info_mtx;
+    ClientInfo client_info;
     std::atomic<bool> layer_output_{true};
     std::atomic<bool> inject_output_{false};
     Backend api = Backend::NONE;
 
     inline static std::atomic<bool> incompatible{false};
     std::atomic<bool> quit{false};
+    std::atomic<bool> started{false};
+    std::mutex thread_mtx;
     std::thread thread;
     using SampleBuffer = std::array<Sample, 10'000>;
     SampleBuffer samples[2];
@@ -172,6 +184,7 @@ private:
     int socket_fd = -1;
     std::shared_ptr<spdlog::logger> logger;
     std::deque<ready_frame> frame_queue;
+    WorkSignal work_signal;
     std::mutex work_mtx;
     std::queue<std::packaged_task<void()>> work_q;
     bool bus_failed = false;
@@ -179,7 +192,6 @@ private:
     uint32_t resolution_height = 0;
     uint32_t sent_resolution_width = 0;
     uint32_t sent_resolution_height = 0;
-    std::atomic<HDR::State> hdr_status{HDR::State::Unknown};
 
     static int on_dmabuf(sd_bus_message* m, void* userdata, sd_bus_error* ret_error);
     static int on_config(sd_bus_message* m, void* userdata, sd_bus_error* ret_error);
@@ -202,7 +214,7 @@ private:
             std::lock_guard<std::mutex> lock(work_mtx);
             work_q.emplace(std::forward<F>(fn));
         }
-
+        work_signal.notify();
     }
 };
 

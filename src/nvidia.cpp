@@ -123,9 +123,8 @@ void NVIDIA::get_instant_metrics_nvml(struct gpu_metrics *metrics, struct overla
             now - last_slow_poll >= std::chrono::milliseconds(METRICS_UPDATE_PERIOD_MS)) {
             last_slow_poll = now;
             cached_slow_metrics = {};
+            const auto logger = get_logger();
             const bool log_active = logger && logger->is_active();
-
-            nvml_get_process_info();
 
             if (params->enabled[OVERLAY_PARAM_ENABLED_gpu_temp] || log_active) {
                 unsigned int temp = 0;
@@ -142,8 +141,10 @@ void NVIDIA::get_instant_metrics_nvml(struct gpu_metrics *metrics, struct overla
                 cached_slow_metrics.sys_vram_used = nvml_memory.used / (1024.f * 1024.f * 1024.f);
             }
 
-            if (params->enabled[OVERLAY_PARAM_ENABLED_proc_vram])
+            if (params->enabled[OVERLAY_PARAM_ENABLED_proc_vram]) {
+                nvml_get_process_info();
                 cached_slow_metrics.proc_vram_used = get_proc_vram() / (1024.f * 1024.f * 1024.f);
+            }
 
             if (params->enabled[OVERLAY_PARAM_ENABLED_gpu_core_clock] || log_active) {
                 unsigned int core_clock = 0;
@@ -270,7 +271,6 @@ void NVIDIA::get_instant_metrics_xnvctrl(struct gpu_metrics *metrics) {
 
 void NVIDIA::get_samples_and_copy() {
     struct gpu_metrics metrics_buffer[METRICS_SAMPLE_COUNT] {};
-    auto logger_ref = logger; // inc ref count, to avoid destruction of logger.
     while(!stop_thread) {
         auto params = get_params();
         auto params_p = params.get(); // avoid destruction while we are getting samples...

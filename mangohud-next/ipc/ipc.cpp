@@ -1,5 +1,7 @@
 #include <signal.h>
 #include <cstdint>
+#include <cstdlib>
+#include <cerrno>
 #include <algorithm>
 #include <vector>
 #include <drm/drm_fourcc.h>
@@ -15,6 +17,48 @@
 #include "../server/config.h"
 #include "../server/server.h"
 #include "../server/common/helpers.hpp"
+
+static int open_user_bus(sd_bus** ret) {
+    const char* address = std::getenv("DBUS_SESSION_BUS_ADDRESS");
+    std::string fallback;
+    if (!address) {
+        const char* runtime = std::getenv("XDG_RUNTIME_DIR");
+        if (!runtime)
+            return -ENOENT;
+
+        constexpr char hex[] = "0123456789abcdef";
+        fallback = "unix:path=";
+        for (const unsigned char c : std::string(runtime)) {
+            if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') ||
+                (c >= 'A' && c <= 'Z') || c == '_' || c == '-' || c == '/' || c == '.') {
+                fallback += c;
+            } else {
+                fallback += '%';
+                fallback += hex[c >> 4];
+                fallback += hex[c & 0xf];
+            }
+        }
+        fallback += "/bus";
+        address = fallback.c_str();
+    }
+
+    sd_bus* connection = nullptr;
+    int r = sd_bus_new(&connection);
+    if (r >= 0)
+        r = sd_bus_set_address(connection, address);
+    if (r >= 0)
+        r = sd_bus_set_bus_client(connection, 1);
+    if (r >= 0)
+        r = sd_bus_set_trusted(connection, 1);
+    if (r >= 0)
+        r = sd_bus_start(connection);
+    if (r < 0) {
+        sd_bus_unref(connection);
+        return r;
+    }
+    *ret = connection;
+    return 0;
+}
 
 IPCServer::IPCServer(MangoHudServer* server_) : server(server_) {
     SPDLOG_DEBUG("init IPCServer");
@@ -204,6 +248,13 @@ int IPCServer::on_get_clients(sd_bus_message *m, void *userdata, sd_bus_error *)
     return sd_bus_reply_method_return(m, "s", json.c_str());
 }
 
+int IPCServer::on_get_metrics(sd_bus_message *m, void *userdata, sd_bus_error *) {
+    auto *self = static_cast<IPCServer *>(userdata);
+    self->record_server_request();
+    const auto& json = Metrics::metrics_json_catalog();
+    return sd_bus_reply_method_return(m, "s", json.c_str());
+}
+
 int IPCServer::on_get_system(sd_bus_message *m, void *userdata, sd_bus_error *) {
     auto *self = static_cast<IPCServer *>(userdata);
     self->record_server_request();
@@ -260,6 +311,7 @@ void IPCServer::dbus_thread() {
         SD_BUS_METHOD("request_fd", "", "h", IPCServer::on_request_fd, SD_BUS_VTABLE_UNPRIVILEGED),
         SD_BUS_METHOD("preflight", "s", "bt", IPCServer::on_preflight, SD_BUS_VTABLE_UNPRIVILEGED),
         SD_BUS_METHOD("get_clients", "", "s", IPCServer::on_get_clients, SD_BUS_VTABLE_UNPRIVILEGED),
+        SD_BUS_METHOD("get_metrics", "", "s", IPCServer::on_get_metrics, SD_BUS_VTABLE_UNPRIVILEGED),
         SD_BUS_METHOD("get_system", "", "s", IPCServer::on_get_system, SD_BUS_VTABLE_UNPRIVILEGED),
         SD_BUS_METHOD("set_option", "ss", "", IPCServer::on_set_option, SD_BUS_VTABLE_UNPRIVILEGED),
         SD_BUS_METHOD("hide_hud", "b", "", IPCServer::on_hide_hud, SD_BUS_VTABLE_UNPRIVILEGED),
@@ -267,7 +319,7 @@ void IPCServer::dbus_thread() {
         SD_BUS_VTABLE_END
     };
 
-    int r = sd_bus_open_user(&bus);
+    int r = open_user_bus(&bus);
     if (r >= 0)
         r = sd_bus_add_object_vtable(bus, &slot, kObjPath, kIface, vtable, this);
     if (r >= 0)

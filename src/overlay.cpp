@@ -100,20 +100,23 @@ void init_spdlog()
 
 void update_hw_info(const struct overlay_params& params, uint32_t vendorID)
 {
+   static logData currentLogData{};
    auto real_params = get_params();
-   if (real_params->enabled[OVERLAY_PARAM_ENABLED_cpu_stats] || logger->is_active()) {
+   auto logger = get_logger();
+   const bool logging = logger && logger->is_active();
+   if (real_params->enabled[OVERLAY_PARAM_ENABLED_cpu_stats] || logging) {
       cpuStats.UpdateCPUData();
 
 #ifdef __linux__
-      if (real_params->enabled[OVERLAY_PARAM_ENABLED_core_load] || real_params->enabled[OVERLAY_PARAM_ENABLED_cpu_mhz] || logger->is_active())
+      if (real_params->enabled[OVERLAY_PARAM_ENABLED_core_load] || real_params->enabled[OVERLAY_PARAM_ENABLED_cpu_mhz] || logging)
          cpuStats.UpdateCoreMhz();
-      if (real_params->enabled[OVERLAY_PARAM_ENABLED_cpu_temp] || logger->is_active() || real_params->enabled[OVERLAY_PARAM_ENABLED_graphs])
+      if (real_params->enabled[OVERLAY_PARAM_ENABLED_cpu_temp] || logging || real_params->enabled[OVERLAY_PARAM_ENABLED_graphs])
          cpuStats.UpdateCpuTemp();
-      if (real_params->enabled[OVERLAY_PARAM_ENABLED_cpu_power] || logger->is_active())
+      if (real_params->enabled[OVERLAY_PARAM_ENABLED_cpu_power] || logging)
          cpuStats.UpdateCpuPower();
 #endif
    }
-   if (real_params->enabled[OVERLAY_PARAM_ENABLED_gpu_stats] || logger->is_active()) {
+   if (real_params->enabled[OVERLAY_PARAM_ENABLED_gpu_stats] || logging) {
       if (gpus)
          gpus->get_metrics();
    }
@@ -129,7 +132,7 @@ void update_hw_info(const struct overlay_params& params, uint32_t vendorID)
             device_info();
       }
    }
-   if (real_params->enabled[OVERLAY_PARAM_ENABLED_ram] || real_params->enabled[OVERLAY_PARAM_ENABLED_swap] || logger->is_active())
+   if (real_params->enabled[OVERLAY_PARAM_ENABLED_ram] || real_params->enabled[OVERLAY_PARAM_ENABLED_swap] || logging)
       update_meminfo();
    if (real_params->enabled[OVERLAY_PARAM_ENABLED_ram_temp])
       update_mem_temp();
@@ -163,7 +166,8 @@ void update_hw_info(const struct overlay_params& params, uint32_t vendorID)
    if (graph_data.size() >= kMaxGraphEntries)
       graph_data.pop_front();
    graph_data.push_back(currentLogData);
-   if (logger) logger->notify_data_valid();
+   if (logger)
+      logger->update_metrics(currentLogData);
    HUDElements.update_exec();
 }
 
@@ -231,6 +235,7 @@ void stop_hw_updater()
 
 void update_hud_info_with_frametime(struct swapchain_stats& sw_stats, const struct overlay_params& params, uint32_t vendorID, uint64_t frametime_ns){
    auto real_params = get_params();
+   auto logger = get_logger();
    uint32_t f_idx = sw_stats.n_frames % ARRAY_SIZE(sw_stats.frames_stats);
    uint64_t now = os_time_get_nano(); /* ns */
    auto elapsed = now - sw_stats.last_fps_update; /* ns */
@@ -256,8 +261,6 @@ void update_hud_info_with_frametime(struct swapchain_stats& sw_stats, const stru
       FTrace::object->update();
    }
 #endif
-   frametime = frametime_ms;
-   fps = double(1000 / frametime_ms);
    if (fpsmetrics) fpsmetrics->update(frametime_ms);
 
    if (elapsed >= real_params->fps_sampling_period) {
@@ -279,12 +282,10 @@ void update_hud_info_with_frametime(struct swapchain_stats& sw_stats, const stru
          sw_stats.time = time.str();
       }
 
-      if (real_params->autostart_log && logger && !logger->autostart_init) {
-         if ((std::chrono::steady_clock::now() - HUDElements.overlay_start) > std::chrono::seconds(real_params->autostart_log)){
-            logger->start_logging();
-            logger->autostart_init = true;
-         }
-      }
+      if (logger && real_params->autostart_log &&
+          (std::chrono::steady_clock::now() - HUDElements.overlay_start) > std::chrono::seconds(real_params->autostart_log) &&
+          !logger->autostart_init.exchange(true, std::memory_order_relaxed))
+         logger->start_logging();
 
       sw_stats.n_frames_since_update = 0;
       sw_stats.last_fps_update = now;
@@ -301,9 +302,8 @@ void update_hud_info_with_frametime(struct swapchain_stats& sw_stats, const stru
    // }
    // min_frametime = min_time / sw_stats.time_dividor;
    // max_frametime = max_time / sw_stats.time_dividor;
-   if (real_params->log_interval == 0){
-      logger->try_log();
-   }
+   if (logger)
+      logger->record_frame(frametime_ms);
 
    sw_stats.last_present_time = now;
    sw_stats.n_frames++;
@@ -314,7 +314,10 @@ void update_hud_info(struct swapchain_stats& sw_stats, const struct overlay_para
    uint64_t now = os_time_get_nano(); /* ns */
    uint64_t frametime_ns = now - sw_stats.last_present_time;
    // autostart_log is started from update_hud_info_with_frametime(), so keep updating while it is pending
-   if (!get_params()->no_display || logger->is_active() || (get_params()->autostart_log && !logger->autostart_init))
+   auto real_params = get_params();
+   auto logger = get_logger();
+   if (!real_params->no_display || (logger && (logger->is_active() ||
+       (real_params->autostart_log && !logger->autostart_init.load(std::memory_order_relaxed)))))
       update_hud_info_with_frametime(sw_stats, params, vendorID, frametime_ns);
 }
 
@@ -525,9 +528,9 @@ void render_mpris_metadata(const struct overlay_params& params, mutexed_metadata
 }
 #endif
 
-static void render_benchmark(swapchain_stats& data, const struct overlay_params& params, const ImVec2& window_size, unsigned height, Clock::time_point now){
+static void render_benchmark(swapchain_stats& data, const struct overlay_params& params, const ImVec2& window_size, unsigned height, Clock::time_point now, const Logger::Benchmark& result){
    // TODO, FIX LOG_DURATION FOR BENCHMARK
-   int benchHeight = (2 + benchmark.percentile_data.size()) * real_font_size.x + 10.0f + 58;
+   int benchHeight = (2 + result.percentiles.size()) * real_font_size.x + 10.0f + 58;
    ImGui::SetNextWindowSize(ImVec2(window_size.x, benchHeight), ImGuiCond_Always);
    if (height - (window_size.y + data.main_window_pos.y + 5) < benchHeight)
       ImGui::SetNextWindowPos(ImVec2(data.main_window_pos.x, data.main_window_pos.y - benchHeight - 5), ImGuiCond_Always);
@@ -536,7 +539,7 @@ static void render_benchmark(swapchain_stats& data, const struct overlay_params&
 #ifdef MANGOAPP
    ImGui::SetNextWindowPos(ImVec2(data.main_window_pos.x, data.main_window_pos.y + window_size.y + 5), ImGuiCond_Always);
 #endif
-   float display_time = std::chrono::duration<float>(now - logger->last_log_end()).count();
+   float display_time = std::chrono::duration<float>(now - result.end).count();
    static float display_for = 10.0f;
    float alpha;
    if (params.background_alpha != 0){
@@ -572,10 +575,10 @@ static void render_benchmark(swapchain_stats& data, const struct overlay_params&
    ImGui::Dummy(ImVec2(0.0f, 8.0f));
 
    char duration[20];
-   snprintf(duration, sizeof(duration), "Duration: %.1fs", std::chrono::duration<float>(logger->last_log_end() - logger->last_log_begin()).count());
+   snprintf(duration, sizeof(duration), "Duration: %.1fs", std::chrono::duration<float>(result.end - result.start).count());
    ImGui::SetCursorPosX((ImGui::GetWindowSize().x / 2 )- (ImGui::CalcTextSize(duration).x / 2));
    ImGui::TextColored(ImVec4(1.0, 1.0, 1.0, alpha / params.background_alpha), "%s", duration);
-   for (auto& data_ : benchmark.percentile_data){
+   for (const auto& data_ : result.percentiles){
       char buffer[20];
       snprintf(buffer, sizeof(buffer), "%s %.1f", data_.first.c_str(), data_.second);
       ImGui::SetCursorPosX((ImGui::GetWindowSize().x / 2 )- (ImGui::CalcTextSize(buffer).x / 2));
@@ -704,7 +707,9 @@ void render_imgui(swapchain_stats& data, struct overlay_params& params, ImVec2& 
          HUDElements.table_columns_count = 0;
       }
 
-      if(logger->is_active())
+      auto logger = get_logger();
+      const bool logging = logger && logger->is_active();
+      if (logging)
          ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(data.main_window_pos.x + window_size.x - 15, data.main_window_pos.y + 15), 10, real_params->engine_color, 20);
       float bottom = 11.0f;
       if (real_params->enabled[OVERLAY_PARAM_ENABLED_hud_compact]) {
@@ -715,8 +720,10 @@ void render_imgui(swapchain_stats& data, struct overlay_params& params, ImVec2& 
       }
       window_size = ImVec2(window_size.x, ImGui::GetCursorPosY() + bottom);
       ImGui::End();
-      if((now - logger->last_log_end()) < 12s && !logger->is_active())
-         render_benchmark(data, params, window_size, height, now);
+      if (logger && !logging) {
+         if (auto result = logger->get_benchmark(now))
+            render_benchmark(data, params, window_size, height, now, *result);
+      }
    }
 
    if(real_params->enabled[OVERLAY_PARAM_ENABLED_fcat])

@@ -24,6 +24,7 @@ struct HudLayout;
 struct HudCellLayout {
     const Cell* cell = nullptr;
     ImRect bounds{0, 0, 0, 0};
+    ImRect border_bounds{0, 0, 0, 0};
     ImRect content{0, 0, 0, 0};
     std::vector<HudText> text;
     ImRect progress{0, 0, 0, 0};

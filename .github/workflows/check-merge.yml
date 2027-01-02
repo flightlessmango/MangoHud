@@ -1,0 +1,31 @@
+name: Check for a merged pull request
+
+on:
+  workflow_call:
+    outputs:
+      merged:
+        value: ${{ jobs.check.outputs.merged }}
+
+jobs:
+  check:
+    if: ${{ github.event_name == 'push' && github.ref_type == 'branch' && !github.event.forced && vars.ACT != 'true' }}
+    runs-on: ubuntu-24.04
+    outputs:
+      merged: ${{ steps.lookup.outputs.result }}
+    steps:
+      - uses: actions/github-script@v7
+        id: lookup
+        with:
+          script: |
+            try {
+              const { data } = await github.rest.repos.listPullRequestsAssociatedWithCommit({
+                ...context.repo,
+                commit_sha: context.sha
+              });
+              return data.some(pr => pr.merged_at && pr.merge_commit_sha === context.sha &&
+                context.ref === `refs/heads/${pr.base.ref}` &&
+                pr.base.sha === context.payload.before);
+            } catch (error) {
+              core.warning(`Could not check for a merged PR, running CI: ${error.message}`);
+              return false;
+            }

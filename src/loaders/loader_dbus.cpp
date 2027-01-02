@@ -25,7 +25,7 @@ bool libdbus_loader::Load(const std::string& library_name) {
   }
 
 #if defined(LIBRARY_LOADER_DBUS_H_DLOPEN)
-  library_ = dlopen(library_name.c_str(), RTLD_LAZY);
+  library_ = dlopen(library_name.c_str(), RTLD_LAZY | RTLD_NODELETE);
   if (!library_) {
     SPDLOG_ERROR("Failed to open " MANGOHUD_ARCH " {}: {}", library_name, dlerror());
     return false;

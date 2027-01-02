@@ -240,20 +240,6 @@ sudo zypper in mangohud mangohud-32bit
 
 Leap doesn't seem to have the 32bit package.
 
-Leap 15.2
-
-```
-sudo zypper addrepo -f https://download.opensuse.org/repositories/games:tools/openSUSE_Leap_15.2/games:tools.repo
-sudo zypper install mangohud
-```
-
-Leap 15.3
-
-```
-sudo zypper addrepo -f https://download.opensuse.org/repositories/games:tools/openSUSE_Leap_15.3/games:tools.repo
-sudo zypper install mangohud
-```
-
 ### Flatpak
 
 If you are using Flatpaks, you will have to add the [Flathub repository](https://flatpak.org/setup/) for your specific distribution, and then, to install it, execute:
@@ -393,6 +379,7 @@ Parameters that are enabled by default have to be explicitly disabled. These (cu
 | `font_scale_media_player`          | Change size of media player text relative to `font_size`                              |
 | `font_size=`                       | Customizable font size. Default is `24`                                               |
 | `font_size_secondary=`             | Customizable font size for secondary metrics. Default is `0.55 * font_size`, except if `no_small_font` is set, in which case the default value is `font_size`          |
+| `font_size_small=`                 | Customizable font size for small text (like units). Default is `0.55 * font_size`.    |
 | `font_size_text=`                  | Customizable font size for other text like media metadata. Default is `24`            |
 | `fps_color_change`                 | Change the FPS text color depepending on the FPS value                                |
 | `fps_color=`                       | Choose the colors that the fps changes to when `fps_color_change` is enabled. Corresponds with fps_value. Default is `b22222,fdfd09,39f900`   |

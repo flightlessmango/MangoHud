@@ -1,7 +1,6 @@
-diff --git a/gen/inc/vkroots_dispatches.h b/gen/inc/vkroots_dispatches.h
 --- a/gen/inc/vkroots_dispatches.h
 +++ b/gen/inc/vkroots_dispatches.h
-@@ -25,7 +25,16 @@
+@@ -29,7 +29,16 @@
        const auto &queueInfo = pCreateInfo->pQueueCreateInfos[i];
        for (uint32_t j = 0; j < queueInfo.queueCount; j++) {
          VkQueue queue;
@@ -17,9 +16,9 @@ diff --git a/gen/inc/vkroots_dispatches.h b/gen/inc/vkroots_dispatches.h
 +          deviceDispatch->GetDeviceQueue2(device, &info, &queue);
 +        }
 
-         QueueDispatches.insert(queue, RawPointer(deviceDispatch));
+         tables::AssignDispatchTable(queue, deviceDispatch);
        }
-@@ -64,7 +73,16 @@
+@@ -67,7 +76,16 @@
      for (const auto& queueInfo : deviceDispatch->DeviceQueueInfos) {
        for (uint32_t i = 0; i < queueInfo.queueCount; i++) {
          VkQueue queue;
@@ -34,13 +33,12 @@ diff --git a/gen/inc/vkroots_dispatches.h b/gen/inc/vkroots_dispatches.h
 +          info.queueIndex = i;
 +          deviceDispatch->GetDeviceQueue2(device, &info, &queue);
 +        }
-         QueueDispatches.remove(queue);
+         tables::UnassignDispatchTable(queue);
        }
      }
-diff --git a/vkroots.h b/vkroots.h
 --- a/vkroots.h
 +++ b/vkroots.h
-@@ -16663,7 +16663,16 @@
+@@ -26110,7 +26110,16 @@
        const auto &queueInfo = pCreateInfo->pQueueCreateInfos[i];
        for (uint32_t j = 0; j < queueInfo.queueCount; j++) {
          VkQueue queue;
@@ -56,9 +54,9 @@ diff --git a/vkroots.h b/vkroots.h
 +          deviceDispatch->GetDeviceQueue2(device, &info, &queue);
 +        }
 
-         QueueDispatches.insert(queue, RawPointer(deviceDispatch));
+         tables::AssignDispatchTable(queue, deviceDispatch);
        }
-@@ -16702,7 +16711,16 @@
+@@ -26148,7 +26157,16 @@
      for (const auto& queueInfo : deviceDispatch->DeviceQueueInfos) {
        for (uint32_t i = 0; i < queueInfo.queueCount; i++) {
          VkQueue queue;
@@ -73,6 +71,6 @@ diff --git a/vkroots.h b/vkroots.h
 +          info.queueIndex = i;
 +          deviceDispatch->GetDeviceQueue2(device, &info, &queue);
 +        }
-         QueueDispatches.remove(queue);
+         tables::UnassignDispatchTable(queue);
        }
      }

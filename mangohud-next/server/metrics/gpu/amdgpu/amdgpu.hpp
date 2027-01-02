@@ -33,6 +33,7 @@ private:
     std::map<pid_t, uint64_t> previous_gpu_times;
 
     bool metrics_available = false;
+    bool gpu_load_needs_dividing = false;
 
 public:
     AMDGPU(
