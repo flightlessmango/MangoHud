@@ -381,7 +381,7 @@ public:
             ? layer->get_swapchain_data(pPresentInfo->pSwapchains[0]) : nullptr;
         if (sc) {
             layer->ipc->render_minor.store(sc->render_minor, std::memory_order_relaxed);
-            layer->ipc->hdr_status.store(surface_hdr_status(sc->colorspace, sc->vk_surface));
+            layer->ipc->hdr_status.store(surface_hdr_status(sc->colorspace, sc->vk_surface), std::memory_order_relaxed);
             layer->ipc->start(static_cast<int>(sc->images.size()));
         }
         bool feedback = false;

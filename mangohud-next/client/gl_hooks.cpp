@@ -173,7 +173,7 @@ static void mangohud(Display *dpy = nullptr, GLXDrawable drawable = 0) {
             ctx = GLX::ctx();
         if (ctx)
             ipc->render_minor.store(*ctx->render_minor, std::memory_order_relaxed);
-        ipc->hdr_status.store(HDR::State::Unknown);
+        ipc->hdr_status.store(HDR::State::Unknown, std::memory_order_relaxed);
     }
     if (dpy && drawable) {
         if (!x11) x11 = std::make_unique<X11>(ipc);
@@ -198,7 +198,7 @@ static void mangohud(Display *dpy = nullptr, GLXDrawable drawable = 0) {
 static void present_egl(EGLDisplay dpy, EGLSurface surf) {
     update_egl_renderer(get_egl_display(dpy));
     if (wayland && !ipc->inject_output()) {
-        ipc->hdr_status.store(wayland_color_tracker.status(wayland->native_surface(surf)));
+        ipc->hdr_status.store(wayland_color_tracker.status(wayland->native_surface(surf)), std::memory_order_relaxed);
         ipc->add_to_queue(os_time_get_nano());
         if (wayland->ensure_overlay(surf))
             return;
