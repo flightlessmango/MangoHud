@@ -228,14 +228,14 @@ windows:
         - [ {text: HDR}, {value: HDR} ]
 ```
 
-Some single-name references are backed by small shell commands:
+`CPU_NAME` and GPU `NAME` values are collected during initialization and are
+available immediately. Other single-name references are backed by small shell commands:
 
 | Reference | Description |
 | --- | --- |
 | `ARCH` | Client executable architecture, using the Wine/Proton game executable when possible. |
 | `CLIENT_EXE` | Client executable name. |
 | `CPU_GOVERNOR` | Current CPU frequency governor. |
-| `CPU_NAME` | CPU model name. |
 | `DESKTOP_SESSION` | Current desktop session from `XDG_CURRENT_DESKTOP`. |
 | `GAMEMODE` | `ON` when GameMode appears in the client process maps, otherwise `OFF`. |
 | `POWER_PROFILE` | Current power profile. |

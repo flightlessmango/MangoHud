@@ -2,11 +2,24 @@
 #include <numeric>
 #include <sstream>
 #include <cmath>
+#include <regex>
+#include "../../../utils/string_utils.h"
 
 #include "cpu.hpp"
 #include "power/rapl.hpp"
 #include "power/zenpower.hpp"
 #include "power/zenergy.hpp"
+
+static std::string read_cpu_name(std::istream& cpuinfo) {
+    std::string name;
+    for (std::string line; std::getline(cpuinfo, line);) {
+        const auto colon = line.find(':');
+        if (colon == std::string::npos || trim_copy(line.substr(0, colon)) != "model name")
+            continue;
+        name = trim_copy(line.substr(colon + 1));
+    }
+    return trim_copy(std::regex_replace(name, std::regex("\\([^)]*\\)"), ""));
+}
 
 CPU::CPU() {
     ifs_stat.open("/proc/stat");
@@ -18,6 +31,7 @@ CPU::CPU() {
     if (!ifs_cpuinfo.is_open())
         SPDLOG_WARN("failed to open cpu info file. cpu frequency will not work.");
 
+    name = read_cpu_name(ifs_cpuinfo);
     power_usage = init_power_usage();
 }
 

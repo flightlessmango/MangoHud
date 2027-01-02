@@ -60,6 +60,7 @@ class CPU {
 private:
     std::ifstream ifs_stat;
     std::ifstream ifs_cpuinfo;
+    std::string name;
 
     std::vector<uint64_t> prev_idle_times;
     std::vector<uint64_t> prev_total_times;
@@ -84,6 +85,7 @@ private:
 
 public:
     CPU();
+    const std::string& get_name() const { return name; }
 
     void poll();
     void set_custom_temp_sensor(const std::string& value) { temperature.set_custom_sensor(value); }

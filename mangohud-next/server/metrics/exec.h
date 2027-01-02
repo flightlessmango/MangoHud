@@ -28,7 +28,6 @@ public:
         static constexpr std::pair<std::string_view, const char*> commands[] = {
             {"KERNEL", "uname -r"},
             {"OS_NAME", "sed -n 's/PRETTY_NAME=\\(.*\\)/\\1/p' /etc/os-release | tr -d '\"'"},
-            {"CPU_NAME", "sed -n 's/^model name.*: \\(.*\\)/\\1/p' /proc/cpuinfo | sed 's/([^)]*)//g' | tail -n1"},
             {"CPU_GOVERNOR", "cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor"},
             {"ARCH",
              "exe=$(readlink /proc/{pid}/exe 2>/dev/null); "

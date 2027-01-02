@@ -232,6 +232,7 @@ void Metrics::populate_client_metrics(MetricGroup& metrics, Client& client) {
     metrics["FRAME_COUNT"] = {frame_stats.frame_count()};
 }
 
+static constexpr const char* cpu_name_key = "CPU_NAME";
 
 const MetricCatalog& Metrics::metric_catalog() {
     static const MetricCatalog catalog = [] {
@@ -242,6 +243,7 @@ const MetricCatalog& Metrics::metric_catalog() {
         system["CPU_CORE"] = std::move(system.at("CPU0"));
         system.erase("CPU0");
         populate_ram_metrics(system["RAM"], {}, 0);
+        system["GLOBAL"][cpu_name_key] = {std::string{}};
 
         Client dummy(0, nullptr, nullptr, nullptr);
         dummy.resolutionWidth = dummy.resolutionHeight = 1;
@@ -310,7 +312,7 @@ bool Metrics::is_known_metric(const MetricRef& ref) {
     if (group != "GLOBAL")
         return false;
     const auto key = to_uppercase(ref.b);
-    return Exec::value_command(key) != nullptr;
+    return key == cpu_name_key || Exec::value_command(key) != nullptr;
 }
 
 const std::string& Metrics::metrics_json_catalog() {
@@ -497,7 +499,10 @@ Metric Metrics::get(const MetricRef& ref, const Client& client)
     auto group = ref.a == "GPU_ACTIVE" ? client.active_gpu() : ref.a;
 
     if (group == "GLOBAL") {
-        if (const char* command = Exec::value_command(to_uppercase(ref.b))) {
+        const auto key = to_uppercase(ref.b);
+        if (key == cpu_name_key)
+            return {cpu.get_name()};
+        if (const char* command = Exec::value_command(key)) {
             std::string resolved_command = command;
             replace_all(resolved_command, "{pid}", std::to_string(client.pid));
 
@@ -510,9 +515,11 @@ Metric Metrics::get(const MetricRef& ref, const Client& client)
     }
 
     size_t gpu_index = 0;
-    if (ref.b != "NAME" && parse_gpu_index(group.c_str(), gpu_index)) {
+    if (parse_gpu_index(group.c_str(), gpu_index)) {
         auto available_gpus = gpus.available();
         if (gpu_index < available_gpus.size()) {
+            if (ref.b == "NAME")
+                return {available_gpus[gpu_index]->name};
             if (ref.b == "PROCESS_VRAM_USED")
                 available_gpus[gpu_index]->request_process_vram();
             available_gpus[gpu_index]->request_polling();
