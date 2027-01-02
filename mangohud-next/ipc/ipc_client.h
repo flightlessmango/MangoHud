@@ -124,7 +124,6 @@ public:
     void clear_frames() {
         std::lock_guard lock(sync_mtx);
         frame_queue.clear();
-        last_hud_frame = {};
     }
 
     int next_frame(uint64_t generation) {
@@ -137,13 +136,8 @@ public:
             return -1;
 
         if (sync_fd_signaled(frame_queue.front().fd.get())) {
-            const auto now = std::chrono::steady_clock::now();
-            if (now - last_hud_frame <
-                std::chrono::nanoseconds(refresh_ns.load(std::memory_order_relaxed)))
-                return -1;
             int idx = frame_queue.front().idx;
             frame_queue.pop_front();
-            last_hud_frame = now;
             return idx;
         }
 
@@ -197,7 +191,6 @@ private:
     bool send_client_state(const ClientState& state);
 
     std::mutex sync_mtx;
-    std::chrono::steady_clock::time_point last_hud_frame{};
 
     std::mutex bus_mtx;
     sd_bus* bus = nullptr;

@@ -171,7 +171,6 @@ int IPCClient::on_dmabuf(sd_bus_message* m, void* userdata, sd_bus_error*) {
         const auto generation = fdinfo.generation;
         self->fdinfo = std::move(fdinfo);
         self->frame_queue.clear();
-        self->last_hud_frame = {};
         self->import_generation.store(generation, std::memory_order_release);
         SPDLOG_DEBUG("Received HUD pool: generation={}", generation);
     }
