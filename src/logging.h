@@ -88,6 +88,9 @@ private:
   bool m_retired = false;
   uint64_t m_session = 0;
   std::optional<float> m_frametime;
+  double m_frametime_sum = 0;
+  uint64_t m_frame_count = 0;
+  bool m_skip_first_frame = false;
   std::optional<logData> m_latest_metrics;
   std::string m_system_info;
   std::string m_device_name;

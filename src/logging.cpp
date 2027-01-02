@@ -280,6 +280,9 @@ void Logger::start_logging() {
   std::lock_guard samples_lock(m_sample_mutex);
   m_latest_metrics.reset();
   m_frametime.reset();
+  m_frametime_sum = 0;
+  m_frame_count = 0;
+  m_skip_first_frame = true;
   ++m_session;
   m_logging_on.store(true, std::memory_order_relaxed);
 }
@@ -337,8 +340,20 @@ void Logger::logging() {
       return;
 
     const auto session = m_session;
+    // wait out the interval before reading, so the first row also covers a full interval
+    m_cv.wait_for(samples_lock, std::chrono::milliseconds(m_log_interval), [this, session] {
+      return m_retired || !is_active() || m_session != session;
+    });
+    if (m_retired)
+      return;
+    if (!is_active() || m_session != session)
+      continue;
+
     const auto metrics = *m_latest_metrics;
-    const auto frametime = *m_frametime;
+    // m_frametime only holds the latest frame, so log the mean of every frame since the last row
+    const float frametime = m_frame_count ? m_frametime_sum / m_frame_count : *m_frametime;
+    m_frametime_sum = 0;
+    m_frame_count = 0;
     samples_lock.unlock();
     {
       std::lock_guard lock(m_mutex);
@@ -347,9 +362,6 @@ void Logger::logging() {
     }
 
     samples_lock.lock();
-    m_cv.wait_for(samples_lock, std::chrono::milliseconds(m_log_interval), [this, session] {
-      return m_retired || !is_active() || m_session != session;
-    });
   }
 }
 
@@ -360,6 +372,13 @@ void Logger::record_frame(float frametime) {
   if (m_log_interval != 0) {
     std::lock_guard samples_lock(m_sample_mutex);
     if (is_active()) {
+      // last_present_time isn't updated while the HUD is hidden, so the first frame can span that whole gap
+      if (m_skip_first_frame) {
+        m_skip_first_frame = false;
+        return;
+      }
+      m_frametime_sum += frametime;
+      ++m_frame_count;
       const bool first_frame = !m_frametime;
       m_frametime = frametime;
       if (first_frame)
