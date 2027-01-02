@@ -106,6 +106,32 @@ inline size_t wl_marshal_arguments_from_va_list(const wl_message* message,
     if (!message || !message->signature || !args)
         return 0;
 
+    const auto* surface = wl_surface_interface.methods;
+    if (message == &surface[WL_SURFACE_COMMIT])
+        return 0;
+
+    if (message == &surface[WL_SURFACE_ATTACH] && max_args >= 3) {
+        args[0].o = reinterpret_cast<wl_object*>(va_arg(args_in, wl_buffer*));
+        args[1].i = va_arg(args_in, int);
+        args[2].i = va_arg(args_in, int);
+        return 3;
+    }
+
+    if ((message == &surface[WL_SURFACE_DAMAGE] || message == &surface[WL_SURFACE_DAMAGE_BUFFER]) && max_args >= 4) {
+        args[0].i = va_arg(args_in, int);
+        args[1].i = va_arg(args_in, int);
+        args[2].i = va_arg(args_in, int);
+        args[3].i = va_arg(args_in, int);
+        return 4;
+    }
+
+    if (max_args >= 3 && std::strcmp(message->signature, "ouu") == 0) {
+        args[0].o = reinterpret_cast<wl_object*>(va_arg(args_in, void*));
+        args[1].u = va_arg(args_in, unsigned int);
+        args[2].u = va_arg(args_in, unsigned int);
+        return 3;
+    }
+
     size_t count = 0;
     for (const char* sig = message->signature; *sig; sig++) {
         if ((*sig >= '0' && *sig <= '9') || *sig == '?')
