@@ -79,7 +79,10 @@ class NVIDIA {
 #endif        
 
         void pause() {
-            paused = true;
+            {
+                std::lock_guard<std::mutex> lock(metrics_mutex);
+                paused = true;
+            }
             cond_var.notify_one();
         };
 

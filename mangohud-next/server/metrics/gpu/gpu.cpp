@@ -162,8 +162,11 @@ void GPU::poll() {
             samples++;
 
             auto elapsed = std::chrono::steady_clock::now() - current_time;
-            if (elapsed < gpu_metrics_polling_period)
-                std::this_thread::sleep_for(gpu_metrics_polling_period - elapsed);
+            if (elapsed < gpu_metrics_polling_period) {
+                std::unique_lock stop_lock(stop_mutex);
+                stop_cv.wait_for(stop_lock, gpu_metrics_polling_period - elapsed,
+                                 [this]() { return stop_thread.load(); });
+            }
         }
 
         if (!samples || stop_thread)
@@ -295,7 +298,10 @@ void GPU::request_polling() {
     if (worker_thread.joinable())
         return;
 
-    stop_thread = false;
+    {
+        std::lock_guard stop_lock(stop_mutex);
+        stop_thread = false;
+    }
     start_thread_worker();
 }
 
@@ -313,7 +319,11 @@ void GPU::stop_polling() {
     if (!worker_thread.joinable())
         return;
 
-    stop_thread = true;
+    {
+        std::lock_guard stop_lock(stop_mutex);
+        stop_thread = true;
+    }
+    stop_cv.notify_all();
     worker_thread.join();
 }
 
@@ -326,7 +336,11 @@ void GPU::stop_polling_if_idle(std::chrono::steady_clock::time_point now,
     if (now - last_poll_request < idle_timeout)
         return;
 
-    stop_thread = true;
+    {
+        std::lock_guard stop_lock(stop_mutex);
+        stop_thread = true;
+    }
+    stop_cv.notify_all();
     worker_thread.join();
 }
 

@@ -96,6 +96,7 @@ void init_spdlog()
 #endif
    }
 
+   register_teardown_guard();
 }
 
 void update_hw_info(const struct overlay_params& params, uint32_t vendorID)
@@ -191,7 +192,10 @@ struct hw_info_updater
 
    ~hw_info_updater()
    {
-      quit = true;
+      {
+         std::lock_guard<std::mutex> lk(m_cv_hwupdate);
+         quit = true;
+      }
       cv_hwupdate.notify_all();
       if (thread.joinable())
          thread.join();
@@ -202,35 +206,48 @@ struct hw_info_updater
       std::unique_lock<std::mutex> lk_hw_updating(m_hw_updating, std::try_to_lock);
       if (lk_hw_updating.owns_lock())
       {
-         params = params_;
-         vendorID = vendorID_;
-         update_hw_info_thread = true;
+         {
+            std::lock_guard<std::mutex> lk(m_cv_hwupdate);
+            params = params_;
+            vendorID = vendorID_;
+            update_hw_info_thread = true;
+         }
          cv_hwupdate.notify_all();
       }
    }
 
    void run(){
+      std::unique_lock<std::mutex> lk_cv_hwupdate(m_cv_hwupdate);
       while (!quit){
-         std::unique_lock<std::mutex> lk_cv_hwupdate(m_cv_hwupdate);
          cv_hwupdate.wait(lk_cv_hwupdate, [&]{ return update_hw_info_thread || quit; });
          if (quit) break;
 
-         if (params)
+         const struct overlay_params* p = params;
+         uint32_t vid = vendorID;
+         update_hw_info_thread = false;
+         lk_cv_hwupdate.unlock();
+
+         if (p)
          {
             std::unique_lock<std::mutex> lk_hw_updating(m_hw_updating);
-            update_hw_info(*params, vendorID);
+            update_hw_info(*p, vid);
          }
-         update_hw_info_thread = false;
+         lk_cv_hwupdate.lock();
       }
    }
 };
 
 static std::unique_ptr<hw_info_updater> hw_update_thread;
+static std::mutex hw_update_thread_mtx;
 
 void stop_hw_updater()
 {
-   if (hw_update_thread)
-      hw_update_thread.reset();
+   std::unique_ptr<hw_info_updater> updater;
+   {
+      std::lock_guard<std::mutex> lk(hw_update_thread_mtx);
+      updater = std::move(hw_update_thread);
+   }
+   updater.reset();
 }
 
 void update_hud_info_with_frametime(struct swapchain_stats& sw_stats, const struct overlay_params& params, uint32_t vendorID, uint64_t frametime_ns){
@@ -264,9 +281,16 @@ void update_hud_info_with_frametime(struct swapchain_stats& sw_stats, const stru
    if (fpsmetrics) fpsmetrics->update(frametime_ms);
 
    if (elapsed >= real_params->fps_sampling_period) {
-      if (!hw_update_thread)
-         hw_update_thread = std::make_unique<hw_info_updater>();
-      hw_update_thread->update(&params, vendorID);
+      {
+         std::lock_guard<std::mutex> lk(hw_update_thread_mtx);
+         if (!is_shutting_down()) {
+            if (!hw_update_thread) {
+               register_teardown_guard();
+               hw_update_thread = std::make_unique<hw_info_updater>();
+            }
+            hw_update_thread->update(&params, vendorID);
+         }
+      }
 
       if (fpsmetrics) fpsmetrics->update_thread();
 #ifdef __linux__

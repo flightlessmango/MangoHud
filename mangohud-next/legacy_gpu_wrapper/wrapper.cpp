@@ -34,7 +34,8 @@ struct LegacyGPUWrapper::Impl {
     }
 
     ~Impl() {
-        gpu->stop_polling();
+        if (gpu)
+            gpu->stop_polling();
     }
 
     std::unique_ptr<GPU> gpu;
@@ -55,11 +56,15 @@ LegacyGPUWrapper::~LegacyGPUWrapper() {
 }
 
 void LegacyGPUWrapper::poll() {
+    if (!m_impl->gpu)
+        return;
     m_impl->process_metrics = m_impl->gpu->get_process_metrics();
     m_impl->system_metrics = m_impl->gpu->get_system_metrics();
 }
 
 void LegacyGPUWrapper::add_pid(pid_t pid) {
+    if (!m_impl->gpu)
+        return;
     m_impl->gpu->add_pid(pid);
 
     if (auto* ptr = dynamic_cast<FDInfo*>(m_impl->gpu.get())) {

@@ -5,6 +5,7 @@
 #ifdef HAVE_DBUS
 
 #include <array>
+#include <atomic>
 #include <functional>
 #include <map>
 #include <mutex>
@@ -119,7 +120,7 @@ class dbus_manager {
 
     DBusError m_error;
     DBusConnection* m_dbus_conn = nullptr;
-    bool m_quit = false;
+    std::atomic<bool> m_quit{false};
     bool m_inited = false;
     std::thread m_thread;
     libdbus_loader m_dbus_ldr;

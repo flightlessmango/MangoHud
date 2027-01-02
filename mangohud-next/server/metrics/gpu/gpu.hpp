@@ -6,6 +6,7 @@
 #include <iostream>
 #include <thread>
 #include <mutex>
+#include <condition_variable>
 #include <map>
 #include <regex>
 #include <fstream>
@@ -68,6 +69,8 @@ protected:
     std::thread worker_thread;
     const std::string worker_thread_name;
     mutable std::mutex worker_mutex;
+    std::mutex stop_mutex;
+    std::condition_variable stop_cv;
     std::chrono::time_point<std::chrono::steady_clock> last_poll_request;
     std::atomic<std::chrono::steady_clock::time_point> last_process_vram_request = {};
 

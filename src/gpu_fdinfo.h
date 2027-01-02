@@ -45,6 +45,7 @@ public:
 
     gpu_metrics copy_metrics() const
     {
+        std::lock_guard<std::mutex> lock(metrics_mutex);
         return metrics;
     };
 

@@ -165,9 +165,9 @@ class fpsMetrics {
         }
 
         ~fpsMetrics(){
-            terminate = true;
             {
                 std::lock_guard<std::mutex> lock(mtx);
+                terminate = true;
                 run = true;
             }
             cv.notify_one();

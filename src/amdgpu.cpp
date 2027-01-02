@@ -276,6 +276,7 @@ void AMDGPU::get_samples_and_copy(struct amdgpu_common_metrics metrics_buffer[ME
 		size_t sample_count = 0;
 		// Get all the samples
 		for (size_t cur_sample_id=0; cur_sample_id < METRICS_SAMPLE_COUNT; cur_sample_id++) {
+			if (stop_thread) break;
 			struct amdgpu_common_metrics sample = {};
 			if (gpu_metrics_is_valid && get_instant_metrics(&sample)) {
 				// Detect and fix if the gpu load is reported in centipercent
@@ -286,17 +287,17 @@ void AMDGPU::get_samples_and_copy(struct amdgpu_common_metrics metrics_buffer[ME
 				metrics_buffer[sample_count++] = sample;
 			}
 
-			// frequently check if thread should stop so we don't get stuck for 500ms
-			for (int ms = 0; ms < METRICS_POLLING_PERIOD_MS; ms++) {
-				if (stop_thread) break;
-				usleep(1000);
-			}
+			std::unique_lock<std::mutex> lock(metrics_mutex);
+			if (cond_var.wait_for(lock, std::chrono::milliseconds(METRICS_POLLING_PERIOD_MS),
+								  [this]() { return stop_thread.load(); }))
+				break;
 		}
 
 		if (stop_thread) break;
 
 		std::unique_lock<std::mutex> lock(metrics_mutex);
 		cond_var.wait(lock, [this]() { return !paused || stop_thread; });
+		if (stop_thread) break;
 		lock.unlock();
 
 #ifndef TEST_ONLY
@@ -377,10 +378,19 @@ void AMDGPU::metrics_polling_thread() {
 
 	while (!stop_thread) {
 #ifndef TEST_ONLY
+		const auto params = try_get_params();
+		if (!params) {
+			std::unique_lock<std::mutex> lock(metrics_mutex);
+			cond_var.wait_for(lock, std::chrono::milliseconds(METRICS_POLLING_PERIOD_MS),
+							  [this]() { return stop_thread.load(); });
+			continue;
+		}
 		const auto logger = get_logger();
-		if (get_params()->no_display && (!logger || !logger->is_active()))
-			usleep(100000);
-		else
+		if (params->no_display && (!logger || !logger->is_active())) {
+			std::unique_lock<std::mutex> lock(metrics_mutex);
+			cond_var.wait_for(lock, std::chrono::milliseconds(100),
+							  [this]() { return stop_thread.load(); });
+		} else
 #endif
 			get_samples_and_copy(metrics_buffer, gpu_load_needs_dividing);
 	}

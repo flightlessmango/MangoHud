@@ -4,6 +4,7 @@
 
 #include <thread>
 #include <mutex>
+#include <condition_variable>
 #include <atomic>
 #include "overlay_params.h"
 
@@ -15,9 +16,13 @@ struct notify_thread
     overlay_params *params = nullptr;
     std::atomic_bool quit = false;
     std::mutex mutex;
+    std::mutex stop_mutex;
+    std::condition_variable stop_cv;
     std::thread thread;
 };
 
 bool start_notifier(notify_thread& nt);
+void stop_notifier(notify_thread& nt);
+void stop_all_notifiers();
 
 #endif //MANGOHUD_NOTIFY_H

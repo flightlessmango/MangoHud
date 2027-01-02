@@ -9,6 +9,7 @@
 #ifdef __linux__
 #include <wordexp.h>
 #include <unistd.h>
+#include "notify.h"
 #endif
 #include "imgui.h"
 #include <iostream>
@@ -57,6 +58,8 @@ static std::mutex logger_mtx;
 static std::shared_ptr<Logger> current_logger;
 std::unique_ptr<GPUS> gpus = nullptr;
 std::shared_ptr<fpsLimiter> fps_limiter;
+static std::atomic<bool> g_shutting_down{false};
+static std::mutex shutdown_mtx;
 
 #if __cplusplus >= 201703L
 
@@ -987,6 +990,9 @@ parse_overlay_config(struct overlay_params *params,
                   const char *env, bool use_existing_preset)
 {
    std::lock_guard<std::mutex> parse_lock(parse_mtx);
+   if (is_shutting_down())
+      return;
+   register_teardown_guard();
    SPDLOG_DEBUG("Version: {}", MANGOHUD_VERSION);
    std::vector<int> default_preset = {-1, 0, 1, 2, 3, 4};
    auto preset = std::move(params->preset);
@@ -1270,17 +1276,88 @@ parse_overlay_config(struct overlay_params *params,
    }
 }
 
+std::shared_ptr<overlay_params> try_get_params() {
+    std::lock_guard<std::mutex> lock(params_mtx);
+    return g_params;
+}
+
 std::shared_ptr<overlay_params> get_params() {
     for (;;) {
-        std::shared_ptr<overlay_params> p;
-        {
-            std::lock_guard<std::mutex> lock(params_mtx);
-            p = g_params;
-        }
-        if (p) return p;
+        if (auto p = try_get_params())
+            return p;
         std::this_thread::sleep_for(std::chrono::milliseconds(25));
     }
 }
+
+bool is_shutting_down() {
+    return g_shutting_down.load(std::memory_order_acquire);
+}
+
+void shutdown_background_threads() {
+    g_shutting_down.store(true, std::memory_order_release);
+    std::lock_guard<std::mutex> lock(shutdown_mtx);
+
+#ifdef __linux__
+    stop_all_notifiers();
+#endif
+    stop_hw_updater();
+
+    std::unique_ptr<GPUS> old_gpus;
+    std::shared_ptr<Logger> old_logger;
+    std::unique_ptr<fpsMetrics> old_fpsmetrics;
+#ifdef HAVE_FTRACE
+    std::unique_ptr<FTrace::FTrace> old_ftrace;
+#endif
+    {
+        std::lock_guard<std::mutex> parse_lock(parse_mtx);
+        old_gpus = std::move(gpus);
+        old_fpsmetrics = std::move(fpsmetrics);
+#ifdef HAVE_FTRACE
+        old_ftrace = std::move(FTrace::object);
+#endif
+        {
+            std::lock_guard<std::mutex> logger_lock(logger_mtx);
+            old_logger = std::move(current_logger);
+        }
+    }
+
+    // Destroy outside parse_mtx/logger_mtx so worker threads reading
+    // params/logger can finish cleanly without deadlocking.
+    old_gpus.reset();
+    if (old_logger) {
+        old_logger->retire();
+        old_logger.reset();
+    }
+    old_fpsmetrics.reset();
+#ifdef HAVE_FTRACE
+    old_ftrace.reset();
+#endif
+#ifdef HAVE_DBUS
+    dbusmgr::dbus_mgr.deinit(dbusmgr::SRV_ALL);
+#endif
+}
+
+void register_teardown_guard() {
+    // Ensure spdlog's function-local static registry is initialized before this
+    // guard so LIFO __cxa_atexit stops worker threads before spdlog is destroyed.
+    (void)spdlog::default_logger_raw();
+
+    struct TeardownGuard {
+        ~TeardownGuard() {
+            shutdown_background_threads();
+        }
+    };
+    static TeardownGuard guard;
+}
+
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((destructor))
+static void mangohud_dso_destructor() {
+    // On dlclose(), .fini_array runs before __cxa_finalize(__dso_handle),
+    // stopping all worker threads while spdlog and all statics are still alive.
+    shutdown_background_threads();
+}
+#endif
 
 bool parse_preset_config(int preset, struct overlay_params *params){
    const char *presets_file_env = getenv("MANGOHUD_PRESETSFILE");
