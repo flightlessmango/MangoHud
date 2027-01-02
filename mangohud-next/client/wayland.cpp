@@ -8,6 +8,7 @@
 #include <unistd.h>
 #include "mesa/os_time.h"
 #include "string_utils.h"
+#include "../wayland/wayland.h"
 
 Wayland::~Wayland()
 {
@@ -489,7 +490,7 @@ void Wayland::update_import(const std::shared_ptr<surface_data>& surf_data)
     if (unsupported_transport) {
         SPDLOG_DEBUG("wl dmabuf import rejected opaque-fd transport");
         ipc->clear_frames();
-        ipc->send_import_failed();
+        ipc->send_import_failed(generation);
         return;
     }
 
@@ -515,18 +516,26 @@ void Wayland::update_import(const std::shared_ptr<surface_data>& surf_data)
         buf->stride = fdinfo.stride;
         buf->offset = fdinfo.dmabuf_offset;
         buf->modifier = fdinfo.modifier;
-        auto* params = zwp_linux_dmabuf_v1_create_params(globals->dmabuf);
-        zwp_linux_buffer_params_v1_add(params, dmabuf.get(), 0, fdinfo.dmabuf_offset,
-                                       fdinfo.stride, fdinfo.modifier >> 32,
-                                       fdinfo.modifier & 0xffffffff);
-
-        buf->buffer = zwp_linux_buffer_params_v1_create_immed(params, fdinfo.w,
-                                                              fdinfo.h,
-                                                              fdinfo.fourcc, 0);
+        wl_buffer_slot slot;
+        wl_dmabuf_info info{
+            .fd = unique_fd::dup(dmabuf.get()),
+            .width = fdinfo.w,
+            .height = fdinfo.h,
+            .stride = fdinfo.stride,
+            .offset = fdinfo.dmabuf_offset,
+            .fourcc = fdinfo.fourcc,
+            .modifier = fdinfo.modifier,
+        };
+        if (!wl_import_dmabuf(*globals, slot, std::move(info))) {
+            SPDLOG_ERROR("wayland: failed to import HUD buffer {}", idx);
+            surf_data->buffers.clear();
+            fdinfo = {};
+            ipc->send_import_failed(generation);
+            return;
+        }
+        buf->buffer = std::exchange(slot.buffer, nullptr);
 
         wl_buffer_add_listener(buf->buffer, &Wayland::buffer_listener, buf.get());
-
-        zwp_linux_buffer_params_v1_destroy(params);
         surf_data->buffers.push_back(std::move(buf));
     }
 
@@ -643,7 +652,8 @@ void Wayland::detach(const std::shared_ptr<surface_data>& surf_data, bool wait_f
         return;
 
     std::unique_lock lock(surf_data->m);
-    ipc->clear_frames();
+    if (!ipc->connected.load(std::memory_order_acquire) || (!ipc->layer_output() && !ipc->inject_output()))
+        ipc->clear_frames();
     for (auto& buf : surf_data->buffers) {
         if (buf)
             buf->busy.store(false, std::memory_order_release);
@@ -667,13 +677,11 @@ void Wayland::run_thread(std::shared_ptr<surface_data> surf_data)
 {
     while (!quit.load()) {
         dispatch_events(surf_data);
-        if (!ipc->connected.load(std::memory_order_acquire)) {
+        if (!ipc->connected.load(std::memory_order_acquire) || ipc->layer_output() || ipc->inject_output()) {
             detach(surf_data);
-        } else {
-            if (!ipc->layer_output() && !ipc->inject_output() && ensure_overlay_data(surf_data)) {
-                update_import(surf_data);
-                present(surf_data);
-            }
+        } else if (ensure_overlay_data(surf_data)) {
+            update_import(surf_data);
+            present(surf_data);
         }
 
         if (surf_data && surf_data->display && surf_data->flush_pending(false)) {

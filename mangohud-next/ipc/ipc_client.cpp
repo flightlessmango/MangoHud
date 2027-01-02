@@ -686,9 +686,11 @@ void IPCClient::send_spdlog(const int level, const char* file, const int line, c
     });
 }
 
-void IPCClient::send_import_failed() {
+void IPCClient::send_import_failed(uint64_t generation) {
     {
         std::lock_guard lock(m);
+        if (import_generation.load(std::memory_order_acquire) != generation)
+            return;
         fdinfo = {};
         import_generation.fetch_add(1, std::memory_order_release);
     }
@@ -696,13 +698,14 @@ void IPCClient::send_import_failed() {
     if (!bus)
         return;
 
-    post([this] {
+    post([this, generation] {
         int r = sd_bus_emit_signal(
             bus,
             kObjPath,
             kIface,
             "import_failed",
-            ""
+            "t",
+            generation
         );
         if (r < 0) {
             SPDLOG_ERROR("send_import_failed {} ({})", r, strerror(-r));

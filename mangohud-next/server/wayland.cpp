@@ -253,8 +253,10 @@ void Wayland::run()
                 std::lock_guard lock(frame_m);
                 changed = !active || active->client.lock() != focused || active->resources != next;
             }
-            if (changed && next)
-                import_resources(focused);
+            if (changed && next && !import_resources(focused))
+                focused->import_failed(next->generation);
+            if (!next)
+                focused.reset();
         }
 
         if (!focused) {
@@ -431,7 +433,7 @@ Wayland::ActiveSet::ActiveSet(Wayland& wayland, const std::shared_ptr<Client>& c
         next->client = client;
         next->resources = next_resources;
 
-        if (!wl_import_dmabuf(globals->dmabuf, next->slot, std::move(info))) {
+        if (!wl_import_dmabuf(*globals, next->slot, std::move(info))) {
             SPDLOG_ERROR("wayland: failed to import dmabuf display={} pid={} idx={}",
                          wayland.display_name, client->pid, idx);
             return;

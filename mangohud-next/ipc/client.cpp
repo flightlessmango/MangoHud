@@ -223,61 +223,76 @@ int Client::on_connect(sd_bus_message* m, void* userdata, sd_bus_error* ret_erro
     }
     self->pEngineName = engine;
     self->vulkanDriver = vulkan_driver;
+    std::lock_guard lock(self->m);
     self->update_active_gpu(render_minor);
-    self->wayland_display = resolve_wayland_display(self->pid, wayland_display);
-    const auto client_wayland_display = self->wayland_display;
+    self->client_wayland_display = resolve_wayland_display(self->pid, wayland_display);
+    self->wayland_surface = wayland_surface;
+    self->glx = static_cast<Backend>(raw_api) == Backend::GLX;
     if (gamescope_session) {
-        self->output_mode = OutputMode::Layer;
+        self->wayland_display = self->client_wayland_display;
+        self->output_modes = {OutputMode::Layer};
     } else {
         const char* server_display = std::getenv("WAYLAND_DISPLAY");
         self->wayland_display = server_display ? server_display : "";
-        self->output_mode = configured_output_mode(self->server);
-        if (self->output_mode == OutputMode::App && !wayland_surface) {
-            SPDLOG_DEBUG("client {} has no native Wayland surface, trying layer output", self->pid);
-            self->output_mode = OutputMode::Layer;
-        }
+        const auto preferred = configured_output_mode(self->server);
+        self->output_modes = {OutputMode::Inject, OutputMode::App, OutputMode::Layer};
+        std::erase(self->output_modes, preferred);
+        self->output_modes.insert(self->output_modes.begin(), preferred);
     }
-    if (self->output_mode == OutputMode::Layer && !self->ensure_wayland()) {
-        if (gamescope_session) {
-            SPDLOG_ERROR("No usable Wayland output for client {}", self->pid);
-            self->set_dead();
-            return 0;
-        }
-        self->output_mode = wayland_surface ? OutputMode::App : OutputMode::Inject;
-        SPDLOG_DEBUG("server Wayland output unavailable, falling back to {} output",
-                     wayland_surface ? "app" : "inject");
-    }
-    if (self->output_mode == OutputMode::App)
-        self->wayland_display = client_wayland_display;
-
-    SPDLOG_DEBUG("client {} output mode={} wayland_display={} gamescope_session={}",
-                 self->pid,
-                 self->output_mode == OutputMode::Layer ? "layer" :
-                 self->output_mode == OutputMode::Inject ? "inject" : "app",
-                 self->wayland_display, gamescope_session != 0);
+    self->next_output = 0;
 
     if (self->server && self->server->metrics)
         self->server->metrics->add_client_pid(self->pid);
-    if (self->output_mode == OutputMode::Layer)
-        render_minor = self->wayland->render_minor;
-    else if (self->output_mode == OutputMode::App && wayland_surface) {
-        auto renderer = Wayland::render_device(self->wayland_display);
-        if (renderer < 0) {
-            SPDLOG_DEBUG("wayland: device feedback unavailable display={}, using application renderer",
-                         self->wayland_display);
-        } else {
-            render_minor = renderer;
-            SPDLOG_DEBUG("wayland: feedback render minor={} display={}", renderer, self->wayland_display);
-        }
-    }
-    const bool allow_opaque = static_cast<Backend>(raw_api) == Backend::GLX &&
-                              self->output_mode == OutputMode::Inject;
-    self->renderer = std::make_unique<Renderer>(self->server, self.get(), render_minor,
-                                                buffer_size, allow_opaque);
-
-    self->send_config();
+    self->renderer = std::make_unique<Renderer>(self->server, self.get(), buffer_size);
+    self->try_next_output();
 
     return 0;
+}
+
+bool Client::try_next_output()
+{
+    while (next_output < output_modes.size()) {
+        const auto mode = output_modes[next_output++];
+        auto render_minor = app_render_minor;
+        if (mode == OutputMode::App) {
+            if (!wayland_surface) {
+                SPDLOG_DEBUG("client {} has no native Wayland surface, skipping app output", pid);
+                continue;
+            }
+            const auto minor = Wayland::render_device(client_wayland_display);
+            if (minor >= 0)
+                render_minor = minor;
+        } else if (mode == OutputMode::Layer) {
+            const auto target = ensure_wayland();
+            if (!target) {
+                SPDLOG_DEBUG("client {} has no usable Wayland output, skipping layer output", pid);
+                continue;
+            }
+            render_minor = target->render_minor;
+        }
+
+        SPDLOG_DEBUG("client {} trying {} output on renderD{}", pid,
+                     mode == OutputMode::Inject ? "inject" : mode == OutputMode::App ? "app" : "layer",
+                     render_minor);
+        if (renderer->set_output(mode, render_minor, glx && mode == OutputMode::Inject))
+            return true;
+    }
+
+    SPDLOG_ERROR("client {} has no usable HUD output", pid);
+    return false;
+}
+
+void Client::import_failed(uint64_t generation)
+{
+    auto self = self_weak.lock();
+    if (!self)
+        return;
+
+    post([self, generation] {
+        std::lock_guard lock(self->m);
+        if (self->renderer && !self->renderer->method_failed(generation))
+            self->try_next_output();
+    });
 }
 
 int Client::resolution(sd_bus_message* m, void* userdata, sd_bus_error*) {
@@ -307,7 +322,7 @@ void Client::send_dmabuf(const std::vector<BufferSet>& buffers, uint32_t width, 
                          ExportMethod method, uint64_t generation, int64_t render_minor)
 {
     if (output_mode == OutputMode::Layer) {
-        send_dmabuf_wayland(buffers, width, height, method);
+        send_dmabuf_wayland(buffers, width, height, method, generation);
         return;
     }
 
@@ -315,11 +330,12 @@ void Client::send_dmabuf(const std::vector<BufferSet>& buffers, uint32_t width, 
 }
 
 void Client::send_dmabuf_wayland(const std::vector<BufferSet>& buffers, uint32_t width, uint32_t height,
-                                 ExportMethod method)
+                                 ExportMethod method, uint64_t generation)
 {
-    auto target = ensure_wayland();
-    if (!target) {
+    auto target = wayland;
+    if (!target || !target->connected()) {
         SPDLOG_DEBUG("wayland output unavailable display={}", wayland_display);
+        import_failed(generation);
         return;
     }
 
@@ -467,7 +483,8 @@ void Client::send_config() {
     if (!self)
         return;
 
-    post([self, fps_limit]() {
+    const auto mode = output_mode.load(std::memory_order_acquire);
+    post([self, fps_limit, mode]() {
         sd_bus_message* msg = nullptr;
 
         int r = sd_bus_message_new_signal(self->bus, &msg, kObjPath, kIface, "config");
@@ -478,8 +495,8 @@ void Client::send_config() {
         }
 
         r = sd_bus_message_append(msg, "dbb", fps_limit,
-                                  static_cast<int>(self->output_mode == OutputMode::Layer),
-                                  static_cast<int>(self->output_mode == OutputMode::Inject));
+                                  static_cast<int>(mode == OutputMode::Layer),
+                                  static_cast<int>(mode == OutputMode::Inject));
         SPDLOG_DEBUG("sent fps_limit: {}", fps_limit);
 
         if (r < 0) {
@@ -681,9 +698,10 @@ void Client::frame_ready(int idx, unique_fd fd, std::shared_ptr<Renderer::Resour
         return;
 
     if (output_mode == OutputMode::Layer) {
-        auto target = ensure_wayland();
-        if (!target) {
+        auto target = wayland;
+        if (!target || !target->connected()) {
             SPDLOG_DEBUG("wayland output unavailable display={}", wayland_display);
+            import_failed(resources->generation);
             return;
         }
 
@@ -748,13 +766,15 @@ int Client::on_frame(sd_bus_message* m, void* userdata, sd_bus_error*) {
 }
 
 int Client::on_import_failed(sd_bus_message* m, void* userdata, sd_bus_error*) {
-    (void)m;
     auto* w = static_cast<std::weak_ptr<Client>*>(userdata);
     auto self = w->lock();
     if (!self)
         return 0;
 
-    if (self->renderer)
-        self->renderer->method_failed();
+    uint64_t generation = 0;
+    const int r = sd_bus_message_read(m, "t", &generation);
+    if (r <= 0)
+        return r;
+    self->import_failed(generation);
     return 0;
 }

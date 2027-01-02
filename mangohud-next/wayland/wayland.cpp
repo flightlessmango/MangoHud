@@ -15,12 +15,12 @@ wl_buffer_slot::~wl_buffer_slot()
     }
 }
 
-bool wl_import_dmabuf(zwp_linux_dmabuf_v1* dmabuf, wl_buffer_slot& slot, wl_dmabuf_info info)
+bool wl_import_dmabuf(wl_globals& globals, wl_buffer_slot& slot, wl_dmabuf_info info)
 {
-    if (!dmabuf || !info.fd || info.width == 0 || info.height == 0)
+    if (!globals.dmabuf || !info.fd || info.width == 0 || info.height == 0)
         return false;
 
-    auto* params = zwp_linux_dmabuf_v1_create_params(dmabuf);
+    auto* params = zwp_linux_dmabuf_v1_create_params(globals.dmabuf);
     if (!params)
         return false;
 
@@ -28,18 +28,35 @@ bool wl_import_dmabuf(zwp_linux_dmabuf_v1* dmabuf, wl_buffer_slot& slot, wl_dmab
                                    info.stride, info.modifier >> 32,
                                    info.modifier & 0xffffffff);
 
-    wl_buffer* buffer = zwp_linux_buffer_params_v1_create_immed(params, info.width,
-                                                               info.height,
-                                                               info.fourcc, 0);
+    struct Import {
+        wl_buffer* buffer = nullptr;
+        bool done = false;
+    } result;
+    static const zwp_linux_buffer_params_v1_listener listener = {
+        .created = [](void* data, zwp_linux_buffer_params_v1*, wl_buffer* buffer) {
+            auto& result = *static_cast<Import*>(data);
+            result.buffer = buffer;
+            result.done = true;
+        },
+        .failed = [](void* data, zwp_linux_buffer_params_v1*) {
+            static_cast<Import*>(data)->done = true;
+        },
+    };
+    zwp_linux_buffer_params_v1_add_listener(params, &listener, &result);
+    zwp_linux_buffer_params_v1_create(params, info.width, info.height, info.fourcc, 0);
+    while (!result.done) {
+        if (wl_display_roundtrip_queue(globals.display, globals.queue) < 0)
+            break;
+    }
     zwp_linux_buffer_params_v1_destroy(params);
 
-    if (!buffer)
+    if (!result.buffer)
         return false;
 
     if (slot.buffer)
         wl_buffer_destroy(slot.buffer);
 
-    slot.buffer = buffer;
+    slot.buffer = result.buffer;
     slot.dmabuf_fd = std::move(info.fd);
     slot.width = info.width;
     slot.height = info.height;

@@ -39,6 +39,6 @@ struct wl_buffer_slot {
     ~wl_buffer_slot();
 };
 
-bool wl_import_dmabuf(zwp_linux_dmabuf_v1* dmabuf, wl_buffer_slot& slot, wl_dmabuf_info info);
+bool wl_import_dmabuf(wl_globals& globals, wl_buffer_slot& slot, wl_dmabuf_info info);
 wl_surface* wl_create_surface(wl_globals& globals);
 unique_fd wl_export_dmabuf_sync_fd(int dmabuf_fd);

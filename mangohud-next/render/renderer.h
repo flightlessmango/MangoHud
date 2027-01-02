@@ -16,6 +16,7 @@ class EglCtx;
 class Client;
 class MangoHudServer;
 class VkCtx;
+enum class OutputMode : uint8_t;
 
 enum ExportMethod : int32_t {
     DMABUF_VULKAN = 0,
@@ -26,13 +27,13 @@ enum ExportMethod : int32_t {
 
 class Renderer {
 public:
-    Renderer(MangoHudServer* server, Client* client, int64_t render_minor, int buffer_size,
-             bool allow_opaque);
+    Renderer(MangoHudServer* server, Client* client, int buffer_size);
     ~Renderer();
 
     static constexpr ExportMethod default_method = DMABUF_VULKAN;
 
-    bool method_failed();
+    bool set_output(OutputMode mode, int64_t render_minor, bool allow_opaque);
+    bool method_failed(uint64_t generation);
     struct Resources;
     void frame_ready(int idx, unique_fd fd, std::shared_ptr<Resources> source = {});
     void set_hud(HudConfig next);

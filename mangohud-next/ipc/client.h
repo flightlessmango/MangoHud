@@ -176,7 +176,7 @@ public:
     std::vector<std::string> focused_seats;
     bool x11_focused = false;
     std::string wayland_display;
-    OutputMode output_mode = OutputMode::Inject;
+    std::atomic<OutputMode> output_mode{OutputMode::Inject};
     std::unique_ptr<Renderer> renderer;
     std::shared_ptr<Wayland> wayland;
     IPCServer* ipc;
@@ -212,6 +212,7 @@ public:
     void send_dmabuf(const std::vector<BufferSet>& buffers, uint32_t width, uint32_t height,
                      ExportMethod method, uint64_t generation, int64_t render_minor);
     void send_config();
+    void import_failed(uint64_t generation);
     static int on_connect(sd_bus_message* m, void* userdata, sd_bus_error* ret_error);
     void set_dead();
     void frame_ready(int idx, unique_fd fd, std::shared_ptr<Renderer::Resources> resources);
@@ -221,6 +222,12 @@ public:
 
 private:
     int64_t app_render_minor = -1;
+    std::string client_wayland_display;
+    bool wayland_surface = false;
+    bool glx = false;
+    std::vector<OutputMode> output_modes;
+    size_t next_output = 0;
+    bool try_next_output();
     std::atomic<int> active_gpu_index{-1};
     void update_active_gpu(int64_t minor);
 
@@ -242,7 +249,7 @@ private:
     void send_dmabuf_ipc(const std::vector<BufferSet>& buffers, uint32_t width, uint32_t height,
                          ExportMethod method, uint64_t generation, int64_t render_minor);
     void send_dmabuf_wayland(const std::vector<BufferSet>& buffers, uint32_t width, uint32_t height,
-                             ExportMethod method);
+                             ExportMethod method, uint64_t generation);
     std::shared_ptr<Wayland> ensure_wayland();
     void setup_handshake(std::string member, sd_bus_slot** slot,
                          sd_bus_message_handler_t callback, std::shared_ptr<Client>& shared);

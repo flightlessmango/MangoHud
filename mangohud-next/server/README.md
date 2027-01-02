@@ -53,7 +53,7 @@ The config file is watched while MangoHud Next is running. Changes are reloaded 
 | `font_size` | integer | `24` | HUD font size. Currently parsed by the config system for renderer use. |
 | `fps_limit` | number | `0` | FPS limit sent to connected clients. `0` disables the limiter. |
 | `no_display` | boolean | `false` | Hide all HUD windows on the server. Recreate the buffer pool, publish transparent frames, then pause HUD rendering while metrics continue. |
-| `output` | string | `inject` | `inject`: graphics API injection; `app`: application Wayland subsurface; `layer`: Wayland layer-shell. Gamescope always uses `layer`. |
+| `output` | string | `inject` | `inject`: graphics API injection; `app`: application Wayland subsurface; `layer`: Wayland layer-shell. Try the selected output first, then `inject`, `app`, and `layer`, skipping unavailable or failed modes. Gamescope always uses `layer`. |
 | `layer_output` | string | empty | Output name for layer-shell placement, e.g. `DP-1`. Empty or unavailable names use compositor-selected placement. Restart the server after changing it. |
 
 ### `layer_output`

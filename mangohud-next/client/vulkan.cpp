@@ -36,13 +36,14 @@ bool OverlayVK::draw(const swapchain_data* sc, overlay_frame& frame,
         resources_lock.unlock();
         {
             std::unique_lock import_lock(m);
-            std::lock_guard lock(ipc->m);
+            std::unique_lock lock(ipc->m);
             const auto generation = ipc->import_generation.load(std::memory_order_acquire);
             if (generation != import_generation) {
                 import_generation = generation;
                 if (!init_dmabufs(sc, ipc->fdinfo)) {
                     dmabufs.clear();
-                    ipc->send_import_failed();
+                    lock.unlock();
+                    ipc->send_import_failed(generation);
                     return false;
                 }
             }

@@ -121,16 +121,12 @@ Renderer::Resources::~Resources()
         egl->destroy_client(buffers);
 }
 
-Renderer::Renderer(MangoHudServer* server_, Client* client_, int64_t render_minor_, int buffer_size_,
-                   bool allow_opaque_)
+Renderer::Renderer(MangoHudServer* server_, Client* client_, int buffer_size_)
     : server(server_),
       client(client_),
-      render_minor(render_minor_),
-      buffer_size(buffer_size_),
-      allow_opaque(allow_opaque_)
+      buffer_size(buffer_size_)
 {
     hidden = server->config->hide_hud.load();
-    apply_method_or_next(default_method);
     thread = std::thread([this] { run(); });
 }
 
@@ -143,16 +139,28 @@ Renderer::~Renderer()
         thread.join();
 }
 
-bool Renderer::method_failed()
+bool Renderer::set_output(OutputMode mode, int64_t minor, bool opaque)
+{
+    std::lock_guard lock(m);
+    client->output_mode.store(mode, std::memory_order_release);
+    render_minor = minor;
+    allow_opaque = opaque;
+    client->send_config();
+    return apply_method_or_next(default_method);
+}
+
+bool Renderer::method_failed(uint64_t generation)
 {
     std::lock_guard lock(m);
 
-    if (!resources || resources->method >= COUNT)
-        return false;
+    if (!resources || resources->generation != generation)
+        return true;
 
     auto next = static_cast<int32_t>(resources->method) + 1;
-    if (next >= COUNT)
+    if (next >= COUNT) {
+        resources.reset();
         return false;
+    }
 
     return apply_method_or_next(static_cast<ExportMethod>(next));
 }

@@ -117,7 +117,7 @@ public:
     bool on_connect();
     void send_resolution(uint32_t width, uint32_t height);
     void send_spdlog(const int level, const char* file, const int line, const std::string& text);
-    void send_import_failed();
+    void send_import_failed(uint64_t generation);
     void send_semaphores(std::vector<int> sema);
     static unique_fd export_dmabuf_sync_file(int dmabuf_fd, bool write = false);
     void frame_ready(int idx, unique_fd fd, uint64_t generation);

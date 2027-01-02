@@ -513,7 +513,7 @@ void OverlayGL::draw(CtxRes* c) {
                 fdinfo = {};
                 inited = false;
                 ipc->clear_frames();
-                ipc->send_import_failed();
+                ipc->send_import_failed(generation);
                 return;
             }
             c->dmabufs.push_back(std::move(buf));
