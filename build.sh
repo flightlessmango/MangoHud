@@ -155,26 +155,32 @@ configure() {
     git submodule update --init --depth 50
     CONFIGURE_OPTS="-Dwerror=true"
     if [[ ! -f "build/meson64/build.ninja" ]]; then
-        meson setup build/meson64 --libdir lib/mangohud/lib64 --prefix /usr -Dappend_libdir_mangohud=false $@ ${CONFIGURE_OPTS}
+        meson setup build/meson64 --libdir lib/mangohud/lib64 --prefix /usr -Dappend_libdir_mangohud=false "$@" ${CONFIGURE_OPTS}
     fi
     if [[ ! -f "build/meson32/build.ninja" && "$MACHINE" = "x86_64" ]]; then
         export CC="gcc -m32"
         export CXX="g++ -m32"
         export LDFLAGS=-m32
         export PKG_CONFIG_PATH="/usr/lib32/pkgconfig:/usr/lib/i386-linux-gnu/pkgconfig:/usr/lib/pkgconfig:${PKG_CONFIG_PATH_32}"
-        meson setup build/meson32 --libdir lib/mangohud/lib32 --prefix /usr -Dappend_libdir_mangohud=false -Dwith_server=false $@ ${CONFIGURE_OPTS}
+        meson setup build/meson32 --libdir lib/mangohud/lib32 --prefix /usr -Dappend_libdir_mangohud=false -Dwith_server=false "$@" ${CONFIGURE_OPTS}
     fi
 }
 
-build() {
-    if [[ ! -f "build/meson64/build.ninja" ]]; then
-        configure $@
-    fi
-    DESTDIR="$PWD/build/release" ninja -C build/meson64 install
+BUILD_OPTS=(-Doptimization=2)
 
+build() {
+    local dir dirs=(build/meson64)
     if [ "$MACHINE" = "x86_64" ]; then
-        DESTDIR="$PWD/build/release" ninja -C build/meson32 install
+        dirs+=(build/meson32)
     fi
+    for dir in "${dirs[@]}"; do
+        if [[ -f "$dir/build.ninja" ]]; then
+            meson configure "$dir" "${BUILD_OPTS[@]}"
+        else
+            configure "${BUILD_OPTS[@]}"
+        fi
+        DESTDIR="$PWD/build/release" ninja -C "$dir" install
+    done
 
     if [[ -f "$PWD/build/release/usr/bin/mangohud" ]]; then
         sed -i 's:/usr/\\$LIB:/usr/lib/mangohud/\\$LIB:g' "$PWD/build/release/usr/bin/mangohud"
@@ -344,7 +350,8 @@ usage() {
     echo "Available commands:"
     echo -e "\tpull\t\tPull latest commits (code) from Git"
     echo -e "\tconfigure\tEnsures that dependencies are installed, updates git submodules, and generates files needed for building MangoHud. This is automatically run by the build command"
-    echo -e "\tbuild\t\tIf needed runs configure and then builds (compiles) MangoHud"
+    echo -e "\tbuild\t\tBuild MangoHud with -O2"
+    echo -e "\tbuild_dbg\tBuild MangoHud with -O2, debug symbols and libstdc++ assertions"
     echo -e "\tpackage\t\tRuns build if needed and then builds a tar package from MangoHud"
     echo -e "\tinstall\t\tInstall MangoHud onto your system"
     echo -e "\treinstall\tRuns build, then package, and finally install"
@@ -377,9 +384,9 @@ while [ $# -gt 0 ]; do
     echo -e "\e[1mCommand:\e[92m" $arg "\e[94m"${OPTS[@]}"\e[39m\e[0m"
     case $arg in
         "pull") git pull ${OPTS[@]};;
-        "configure") configure ${OPTS[@]};;
-        "build") build ${OPTS[@]};;
-        "build_dbg") build --buildtype=debug -Dglibcxx_asserts=true ${OPTS[@]};;
+        "configure") configure "${OPTS[@]}";;
+        "build") BUILD_OPTS=(--buildtype=release -Doptimization=2 -Dglibcxx_asserts=false "${OPTS[@]}"); build;;
+        "build_dbg") BUILD_OPTS=(--buildtype=debugoptimized -Dglibcxx_asserts=true "${OPTS[@]}"); build;;
         "package") package;;
         "install") install;;
         "reinstall") reinstall;;
