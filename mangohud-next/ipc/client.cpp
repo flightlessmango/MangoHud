@@ -113,6 +113,7 @@ void Client::init(std::shared_ptr<Client>& shared) {
     self_weak = shared;
 
     setup_handshake("on_connect", &handshake_slot, &Client::on_connect, shared);
+    setup_handshake("client_state", &client_state_slot, &Client::client_state, shared);
     setup_handshake("frame_samples", &frame_samples_slot, &Client::frame_samples, shared);
     setup_handshake("resolution", &resolution_slot, &Client::resolution, shared);
     setup_handshake("spdlog", &spdlog_slot, &Client::spdlog_msg, shared);
@@ -499,7 +500,7 @@ void Client::send_config() {
     });
 }
 
-int Client::frame_samples(sd_bus_message* m, void* userdata, sd_bus_error* ret_error) {
+int Client::client_state(sd_bus_message* m, void* userdata, sd_bus_error*) {
     auto* w = static_cast<std::weak_ptr<Client>*>(userdata);
     auto self = w->lock();
     if (!self)
@@ -512,21 +513,21 @@ int Client::frame_samples(sd_bus_message* m, void* userdata, sd_bus_error* ret_e
     int r = sd_bus_message_read(m, "biix", &x11_focused, &hdr_status, &anti_lag_status, &render_minor);
     if (r <= 0 || hdr_status < -1 || hdr_status > 1 || anti_lag_status < -1 || anti_lag_status > 1 ||
         render_minor < -1) {
-        SPDLOG_ERROR("frame_samples: invalid client state ({})", r);
+        SPDLOG_ERROR("client_state: invalid client state ({})", r);
         return r < 0 ? r : -EINVAL;
     }
     std::vector<std::string> focused_seats;
     r = sd_bus_message_enter_container(m, 'a', "s");
-    if (r < 0) {
-        SPDLOG_ERROR("frame_samples: enter focused seats {} ({})", r, strerror(-r));
-        return r;
+    if (r <= 0) {
+        SPDLOG_ERROR("client_state: enter focused seats {} ({})", r, strerror(-r));
+        return r < 0 ? r : -EINVAL;
     }
 
     for (;;) {
         const char* seat = nullptr;
         r = sd_bus_message_read(m, "s", &seat);
         if (r < 0) {
-            SPDLOG_ERROR("frame_samples: read focused seat {} ({})", r, strerror(-r));
+            SPDLOG_ERROR("client_state: read focused seat {} ({})", r, strerror(-r));
             return r;
         }
         if (r == 0)
@@ -537,13 +538,7 @@ int Client::frame_samples(sd_bus_message* m, void* userdata, sd_bus_error* ret_e
 
     r = sd_bus_message_exit_container(m);
     if (r < 0) {
-        SPDLOG_ERROR("frame_samples: exit focused seats {} ({})", r, strerror(-r));
-        return r;
-    }
-
-    r = sd_bus_message_enter_container(m, 'a', "(ytt)");
-    if (r < 0) {
-        SPDLOG_ERROR("frame_samples: enter samples {} ({})", r, strerror(-r));
+        SPDLOG_ERROR("client_state: exit focused seats {} ({})", r, strerror(-r));
         return r;
     }
 
@@ -552,6 +547,23 @@ int Client::frame_samples(sd_bus_message* m, void* userdata, sd_bus_error* ret_e
     self->x11_focused = x11_focused;
     self->hdr = HDR{static_cast<HDR::State>(hdr_status)};
     self->anti_lag_status = anti_lag_status;
+    self->update_active_gpu(render_minor);
+    return 0;
+}
+
+int Client::frame_samples(sd_bus_message* m, void* userdata, sd_bus_error* ret_error) {
+    auto* w = static_cast<std::weak_ptr<Client>*>(userdata);
+    auto self = w->lock();
+    if (!self)
+        return 0;
+
+    int r = sd_bus_message_enter_container(m, 'a', "(ytt)");
+    if (r <= 0) {
+        SPDLOG_ERROR("frame_samples: invalid sample array ({})", r);
+        return r < 0 ? r : -EINVAL;
+    }
+
+    std::lock_guard client_lock(self->m);
     for (;;) {
         uint8_t type_raw = 0;
         uint64_t seq = 0, t_ns = 0;
@@ -569,11 +581,7 @@ int Client::frame_samples(sd_bus_message* m, void* userdata, sd_bus_error* ret_e
         stats.add_sample(type, seq, t_ns);
     }
 
-    r = sd_bus_message_exit_container(m);
-    if (r < 0)
-        return r;
-    self->update_active_gpu(render_minor);
-    return sd_bus_reply_method_return(m, "");
+    return sd_bus_message_exit_container(m);
 }
 
 void Client::set_dead() {
@@ -591,6 +599,7 @@ void Client::process_work() {
 
 Client::~Client() {
     sd_bus_slot_unref(handshake_slot);
+    sd_bus_slot_unref(client_state_slot);
     sd_bus_slot_unref(frame_samples_slot);
     sd_bus_slot_unref(resolution_slot);
     sd_bus_slot_unref(spdlog_slot);

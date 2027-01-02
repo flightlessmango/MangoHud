@@ -83,27 +83,32 @@ public:
     void add_to_queue(SampleType type, uint64_t seq, uint64_t now) {
         if (is_incompatible())
             return;
+        auto& queue = type == SampleType::Frame ? frame_samples : other_samples;
+        bool notify;
         {
-            std::shared_lock lock(samples_mtx);
-            auto idx = samples_count.fetch_add(1, std::memory_order_relaxed);
-            if (idx >= static_cast<int>(samples_active->size())) {
-                samples_count.fetch_sub(1, std::memory_order_relaxed);
-                samples_dropped.fetch_add(1, std::memory_order_relaxed);
+            std::shared_lock lock(queue.mtx);
+            const auto idx = queue.count.fetch_add(1, std::memory_order_relaxed);
+            if (idx >= static_cast<int>(queue.active->size())) {
+                queue.count.fetch_sub(1, std::memory_order_relaxed);
+                queue.dropped.fetch_add(1, std::memory_order_relaxed);
                 return;
             }
-            samples_active->at(idx) = {type, seq, now};
+            queue.active->at(idx) = {type, seq, now};
+            notify = idx == 0 && queue.idle;
         }
+        if (notify)
+            work_signal.notify();
     }
 
     std::atomic<bool> x11_focused{false};
     std::atomic<int32_t> anti_lag_status{-1};
 
-    bool set_focused_seats(std::vector<std::string> seats) {
+    bool set_focused_seats(const std::vector<std::string>& seats) {
         std::lock_guard lock(focused_seats_mtx);
         if (focused_seats == seats)
             return false;
 
-        focused_seats = std::move(seats);
+        focused_seats = seats;
         return true;
     }
 
@@ -162,14 +167,35 @@ private:
     std::mutex thread_mtx;
     std::thread thread;
     using SampleBuffer = std::array<Sample, 10'000>;
-    SampleBuffer samples[2];
-    SampleBuffer* samples_active = &samples[0];
-    SampleBuffer* samples_pending = &samples[1];
-    std::atomic<int> samples_count{0};
-    std::atomic<uint64_t> samples_dropped{0};
-    std::shared_mutex samples_mtx;
+    struct SampleQueue {
+        SampleBuffer* active;
+        std::atomic<int> count{0};
+        std::atomic<uint64_t> dropped{0};
+        std::shared_mutex mtx{};
+        bool idle = true;
+        std::chrono::steady_clock::time_point next_send{};
+    };
+    SampleBuffer samples[3];
+    SampleQueue frame_samples{&samples[0]};
+    SampleQueue other_samples{&samples[1]};
+    SampleBuffer* samples_pending = &samples[2];
+
+    struct ClientState {
+        bool x11_focused;
+        HDR::State hdr_status;
+        int32_t anti_lag_status;
+        int64_t render_minor;
+        std::vector<std::string> focused_seats;
+
+        bool operator==(const ClientState&) const = default;
+    };
+
     std::mutex focused_seats_mtx;
     std::vector<std::string> focused_seats;
+
+    ClientState snapshot_state();
+    bool send_client_state(const ClientState& state);
+
     std::mutex sync_mtx;
     std::chrono::steady_clock::time_point last_hud_frame{};
 
@@ -203,8 +229,7 @@ private:
     bool connect_bus();
     void disconnect_bus();
     void run_bus();
-    // Posted IPC work drains one buffer while producers fill the other.
-    int push_queue();
+    int push_queue(SampleQueue& queue);
     bool send_resolution_signal(uint32_t width, uint32_t height);
     int request_fd_from_server();
     void process_work();

@@ -226,6 +226,7 @@ private:
 
     std::thread thread;
     sd_bus_slot* handshake_slot = nullptr;
+    sd_bus_slot* client_state_slot = nullptr;
     sd_bus_slot* frame_samples_slot = nullptr;
     sd_bus_slot* resolution_slot = nullptr;
     sd_bus_slot* spdlog_slot = nullptr;
@@ -246,6 +247,7 @@ private:
     void setup_handshake(std::string member, sd_bus_slot** slot,
                          sd_bus_message_handler_t callback, std::shared_ptr<Client>& shared);
 
+    static int client_state(sd_bus_message* m, void* userdata, sd_bus_error*);
     static int frame_samples(sd_bus_message* m, void* userdata, sd_bus_error*);
     static int resolution(sd_bus_message* m, void* userdata, sd_bus_error*);
     static int spdlog_msg(sd_bus_message* m, void* userdata, sd_bus_error*);

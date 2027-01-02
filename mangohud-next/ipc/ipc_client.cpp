@@ -3,8 +3,10 @@
 #include "../client/layer.h"
 #include "ipc_abi_hash.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
+#include <optional>
 #include <spdlog/cfg/env.h>
 #include <linux/dma-buf.h>
 #include <sys/ioctl.h>
@@ -305,7 +307,9 @@ bool IPCClient::connect_bus() {
 
 void IPCClient::run_bus() {
     using Clock = std::chrono::steady_clock;
-    auto next_flush = Clock::now();
+    using namespace std::chrono_literals;
+    std::optional<ClientState> last_state;
+
     while (!quit.load() && !bus_failed) {
         int r;
         do {
@@ -317,18 +321,39 @@ void IPCClient::run_bus() {
         }
         if (quit.load() || bus_failed)
             break;
-        const auto now = Clock::now();
-        if (now >= next_flush) {
-            push_queue();
-            next_flush = now + std::chrono::milliseconds(10);
-        }
         process_work();
         if (quit.load() || bus_failed)
             break;
-        const auto remaining = next_flush - Clock::now();
-        const auto timeout = std::max<int64_t>(0,
-            std::chrono::ceil<std::chrono::microseconds>(remaining).count());
-        r = work_signal.wait(bus, static_cast<uint64_t>(timeout));
+
+        auto state = snapshot_state();
+        if (state != last_state) {
+            if (!send_client_state(state))
+                break;
+            last_state = std::move(state);
+        }
+
+        auto timeout = 10000us;
+        for (auto* queue : {&frame_samples, &other_samples}) {
+            if (queue->idle && queue->count.load(std::memory_order_relaxed) == 0)
+                continue;
+
+            const auto now = Clock::now();
+            if (now < queue->next_send) {
+                const auto remaining = std::chrono::ceil<std::chrono::microseconds>(queue->next_send - now);
+                timeout = std::min(timeout, remaining);
+            } else {
+                push_queue(*queue);
+                if (bus_failed)
+                    break;
+                if (!queue->idle) {
+                    queue->next_send = Clock::now() + 250us;
+                    timeout = 0us;
+                }
+            }
+        }
+        if (timeout == 0us || bus_failed)
+            continue;
+        r = work_signal.wait(bus, timeout.count());
         if (r < 0 && r != -EINTR) {
             if (!quit.load())
                 SPDLOG_ERROR("IPC wait failed: {}", strerror(-r));
@@ -483,105 +508,101 @@ void IPCClient::send_resolution(uint32_t width, uint32_t height) {
     });
 }
 
-int IPCClient::push_queue() {
+IPCClient::ClientState IPCClient::snapshot_state() {
+    return {
+        x11_focused.load(std::memory_order_relaxed),
+        hdr_status.load(std::memory_order_relaxed),
+        anti_lag_status.load(std::memory_order_relaxed),
+        render_minor.load(std::memory_order_relaxed),
+        snapshot(focused_seats, focused_seats_mtx)
+    };
+}
+
+bool IPCClient::send_client_state(const ClientState& state) {
+    sd_bus_message* msg = nullptr;
+    int r = sd_bus_message_new_signal(bus, &msg, kObjPath, kIface, "client_state");
+    if (r >= 0)
+        r = sd_bus_message_append(msg, "biix", static_cast<int>(state.x11_focused),
+                                  static_cast<int32_t>(state.hdr_status), state.anti_lag_status,
+                                  state.render_minor);
+    if (r >= 0)
+        r = sd_bus_message_open_container(msg, 'a', "s");
+    for (const auto& seat : state.focused_seats) {
+        if (r < 0)
+            break;
+        r = sd_bus_message_append(msg, "s", seat.c_str());
+    }
+    if (r >= 0)
+        r = sd_bus_message_close_container(msg);
+    if (r >= 0)
+        r = sd_bus_send(bus, msg, nullptr);
+    sd_bus_message_unref(msg);
+    if (r < 0)
+        SPDLOG_ERROR("client_state: send {} ({})", r, strerror(-r));
+    return r >= 0;
+}
+
+int IPCClient::push_queue(SampleQueue& queue) {
     if (!connected.load())
         return 0;
 
-    // Swap inside posted work so queued sends cannot reuse an in-flight buffer.
-    post([this] {
-        int count = 0;
-        uint64_t dropped = 0;
-        {
-            std::unique_lock lock(samples_mtx);
-            if (samples_count.load(std::memory_order_relaxed) == 0)
-                return 0;
+    int count = 0;
+    uint64_t dropped = 0;
+    {
+        std::unique_lock lock(queue.mtx);
+        queue.idle = queue.count.load(std::memory_order_relaxed) == 0;
+        if (queue.idle)
+            return 0;
 
-            std::swap(samples_active, samples_pending);
-            count = samples_count.exchange(0, std::memory_order_relaxed);
-            dropped = samples_dropped.exchange(0, std::memory_order_relaxed);
-        }
+        std::swap(queue.active, samples_pending);
+        count = queue.count.exchange(0, std::memory_order_relaxed);
+        dropped = queue.dropped.exchange(0, std::memory_order_relaxed);
+    }
 
-        if (dropped != 0)
-            SPDLOG_ERROR("IPC sample queue overflow: dropped {} samples (capacity {})",
-                         dropped, samples_pending->size());
+    if (dropped != 0)
+        SPDLOG_ERROR("IPC sample queue overflow: dropped {} samples (capacity {})",
+                     dropped, samples_pending->size());
 
-        const auto focused_seats = snapshot(this->focused_seats, focused_seats_mtx);
-        sd_bus_message* m = nullptr;
+    sd_bus_message* m = nullptr;
 
-        int r = sd_bus_message_new_signal(bus, &m, kObjPath, kIface, "frame_samples");
-        if (r < 0) {
-            SPDLOG_ERROR("push_queue: new_signal {} ({})", r, strerror(-r));
-            return r;
-        }
+    int r = sd_bus_message_new_signal(bus, &m, kObjPath, kIface, "frame_samples");
+    if (r < 0) {
+        SPDLOG_ERROR("push_queue: new_signal {} ({})", r, strerror(-r));
+        return r;
+    }
 
-        // TODO: Separate focus and HDR status updates from frame samples to keep frame messages lightweight.
-        r = sd_bus_message_append(m, "biix", static_cast<int>(x11_focused.load()),
-                                  static_cast<int32_t>(hdr_status.load()), anti_lag_status.load(),
-                                  render_minor.load(std::memory_order_relaxed));
-        if (r < 0) {
-            SPDLOG_ERROR("push_queue: append client state {} ({})", r, strerror(-r));
-            sd_bus_message_unref(m);
-            return r;
-        }
-
-        r = sd_bus_message_open_container(m, 'a', "s");
-        if (r < 0) {
-            SPDLOG_ERROR("push_queue: open focused seats {} ({})", r, strerror(-r));
-            sd_bus_message_unref(m);
-            return r;
-        }
-
-        for (const auto& seat : focused_seats) {
-            r = sd_bus_message_append(m, "s", seat.c_str());
-            if (r < 0) {
-                SPDLOG_ERROR("push_queue: append focused seat {} ({})", r, strerror(-r));
-                sd_bus_message_unref(m);
-                return r;
-            }
-        }
-
-        r = sd_bus_message_close_container(m);
-        if (r < 0) {
-            SPDLOG_ERROR("push_queue: close focused seats {} ({})", r, strerror(-r));
-            sd_bus_message_unref(m);
-            return r;
-        }
-
-        r = sd_bus_message_open_container(m, 'a', "(ytt)");
-        if (r < 0) {
-            SPDLOG_ERROR("push_queue: open_container {} ({})", r, strerror(-r));
-            sd_bus_message_unref(m);
-            return r;
-        }
-
-        for (auto& [type, seq, now] : *samples_pending | std::views::take(count)) {
-            r = sd_bus_message_append(m, "(ytt)", (uint8_t)type, (uint64_t)seq, (uint64_t)now);
-            if (r < 0) {
-                SPDLOG_ERROR("push_queue: append {} ({})", r, strerror(-r));
-                sd_bus_message_unref(m);
-                return r;
-            }
-        }
-
-        r = sd_bus_message_close_container(m);
-        if (r < 0) {
-            SPDLOG_ERROR("push_queue: close_container {} ({})", r, strerror(-r));
-            sd_bus_message_unref(m);
-            return r;
-        }
-
-        r = sd_bus_send(bus, m, nullptr);
-        if (r < 0) {
-            SPDLOG_ERROR("push_queue: sd_bus_send {} ({})", r, strerror(-r));
-            sd_bus_message_unref(m);
-            bus_failed = true;
-            return r;
-        }
-
+    r = sd_bus_message_open_container(m, 'a', "(ytt)");
+    if (r < 0) {
+        SPDLOG_ERROR("push_queue: open_container {} ({})", r, strerror(-r));
         sd_bus_message_unref(m);
-        return 0;
-    });
+        return r;
+    }
 
+    for (auto& [type, seq, now] : *samples_pending | std::views::take(count)) {
+        r = sd_bus_message_append(m, "(ytt)", (uint8_t)type, (uint64_t)seq, (uint64_t)now);
+        if (r < 0) {
+            SPDLOG_ERROR("push_queue: append {} ({})", r, strerror(-r));
+            sd_bus_message_unref(m);
+            return r;
+        }
+    }
+
+    r = sd_bus_message_close_container(m);
+    if (r < 0) {
+        SPDLOG_ERROR("push_queue: close_container {} ({})", r, strerror(-r));
+        sd_bus_message_unref(m);
+        return r;
+    }
+
+    r = sd_bus_send(bus, m, nullptr);
+    if (r < 0) {
+        SPDLOG_ERROR("push_queue: sd_bus_send {} ({})", r, strerror(-r));
+        sd_bus_message_unref(m);
+        bus_failed = true;
+        return r;
+    }
+
+    sd_bus_message_unref(m);
     return 0;
 }
 
