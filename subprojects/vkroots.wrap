@@ -5,4 +5,4 @@ revision = 20733b938267dcac60f6ac105dbb757f9cc8df9c
 depth = 1
 patch_directory = vkroots
 # Queue flags fix pending upstream: https://github.com/misyltoad/vkroots/pull/17
-diff_files = vkroots-queue-flags.patch, vkroots-inline.patch
+diff_files = vkroots-queue-flags.patch, vkroots-inline.patch, vkroots-dispatch-cache.patch

@@ -1,0 +1,118 @@
+--- a/gen/inc/vkroots_forwarders.h
++++ b/gen/inc/vkroots_forwarders.h
+@@ -151,9 +151,7 @@
+   };
+
+-  template <typename K, typename V>
++  template <typename K, typename V, bool CacheLast = false>
+   class ObjectMap {
+-  public:
+-
+-    V *find(const K& key) const {
++    V *lookup(const K& key) const {
+       std::shared_lock lock(m_lock);
+
+@@ -166,4 +164,25 @@
+     }
+
++  public:
++    V *find(const K& key) const {
++      if constexpr (CacheLast) {
++        struct Cache {
++          const ObjectMap* map;
++          K key;
++          V* value;
++          uint64_t generation;
++        };
++        static thread_local Cache last{};
++
++        const auto generation = m_generation.load(std::memory_order_acquire);
++        if (last.map == this && last.generation == generation && last.key == key && last.value)
++          return last.value;
++
++        last = {this, key, lookup(key), generation};
++        return last.value;
++      } else {
++        return lookup(key);
++      }
++    }
+
+     template<typename... Args>
+@@ -185,6 +204,9 @@
+       std::unique_lock lock(m_lock);
+       m_map.erase(key);
++      if constexpr (CacheLast)
++        m_generation.fetch_add(1, std::memory_order_release);
+     }
+   private:
++    std::atomic<uint64_t> m_generation{0};
+     std::unordered_map<K, std::unique_ptr<V>> m_map;
+     mutable RwLock m_lock;
+@@ -196,6 +218,6 @@
+     inline ObjectMap<VkInstance,               const VkInstanceDispatch>               InstanceDispatches;
+     inline ObjectMap<VkPhysicalDevice,         const VkPhysicalDeviceDispatch>         PhysicalDeviceDispatches;
+-    inline ObjectMap<VkDevice,                 const VkDeviceDispatch>                 DeviceDispatches;
+-    inline ObjectMap<VkQueue,                  const VkQueueDispatch>                  QueueDispatches;
++    inline ObjectMap<VkDevice,                 const VkDeviceDispatch, true>           DeviceDispatches;
++    inline ObjectMap<VkQueue,                  const VkQueueDispatch, true>            QueueDispatches;
+     inline ObjectMap<VkCommandBuffer,          const VkCommandBufferDispatch>          CommandBufferDispatches;
+     inline ObjectMap<VkExternalComputeQueueNV, const VkExternalComputeQueueNVDispatch> ExternalComputeQueueDispatches;
+--- a/vkroots.h
++++ b/vkroots.h
+@@ -259,9 +259,7 @@
+   };
+
+-  template <typename K, typename V>
++  template <typename K, typename V, bool CacheLast = false>
+   class ObjectMap {
+-  public:
+-
+-    V *find(const K& key) const {
++    V *lookup(const K& key) const {
+       std::shared_lock lock(m_lock);
+
+@@ -274,4 +272,25 @@
+     }
+
++  public:
++    V *find(const K& key) const {
++      if constexpr (CacheLast) {
++        struct Cache {
++          const ObjectMap* map;
++          K key;
++          V* value;
++          uint64_t generation;
++        };
++        static thread_local Cache last{};
++
++        const auto generation = m_generation.load(std::memory_order_acquire);
++        if (last.map == this && last.generation == generation && last.key == key && last.value)
++          return last.value;
++
++        last = {this, key, lookup(key), generation};
++        return last.value;
++      } else {
++        return lookup(key);
++      }
++    }
+
+     template<typename... Args>
+@@ -293,6 +312,9 @@
+       std::unique_lock lock(m_lock);
+       m_map.erase(key);
++      if constexpr (CacheLast)
++        m_generation.fetch_add(1, std::memory_order_release);
+     }
+   private:
++    std::atomic<uint64_t> m_generation{0};
+     std::unordered_map<K, std::unique_ptr<V>> m_map;
+     mutable RwLock m_lock;
+@@ -304,6 +326,6 @@
+     inline ObjectMap<VkInstance,               const VkInstanceDispatch>               InstanceDispatches;
+     inline ObjectMap<VkPhysicalDevice,         const VkPhysicalDeviceDispatch>         PhysicalDeviceDispatches;
+-    inline ObjectMap<VkDevice,                 const VkDeviceDispatch>                 DeviceDispatches;
+-    inline ObjectMap<VkQueue,                  const VkQueueDispatch>                  QueueDispatches;
++    inline ObjectMap<VkDevice,                 const VkDeviceDispatch, true>           DeviceDispatches;
++    inline ObjectMap<VkQueue,                  const VkQueueDispatch, true>            QueueDispatches;
+     inline ObjectMap<VkCommandBuffer,          const VkCommandBufferDispatch>          CommandBufferDispatches;
+     inline ObjectMap<VkExternalComputeQueueNV, const VkExternalComputeQueueNVDispatch> ExternalComputeQueueDispatches;

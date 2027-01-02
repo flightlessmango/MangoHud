@@ -68,6 +68,7 @@ prepare() {
   local -a diff_files=(
     "vkroots::vkroots-queue-flags.patch"
     "vkroots::vkroots-inline.patch"
+    "vkroots::vkroots-dispatch-cache.patch"
     "basu::basu-no-install.patch"
   )
   local _subproject _patch
