@@ -192,6 +192,7 @@ public:
    bool InitCpuPowerData();
    double GetCPUPeriod() { return m_cpuPeriod; }
    int GetPlatformFanSpeed() const { return m_platformFanSpeed; }
+   int GetPlatformGpuFanSpeed() const { return m_platformGpuFanSpeed; }
    void get_cpu_cores_types();
    void get_cpu_cores_types_intel();
    void get_cpu_cores_types_arm();
@@ -213,8 +214,10 @@ private:
    FILE *m_cpuTempFile = nullptr;
    std::vector<FILE*> m_cpuTempFiles;
    FILE *m_platformFanFile = nullptr;
+   FILE *m_platformGpuFanFile = nullptr;
    int m_platformFanDivisor = 1;
    int m_platformFanSpeed = -1;
+   int m_platformGpuFanSpeed = -1;
    std::unique_ptr<CPUPowerData> m_cpuPowerData;
 
    bool GetPlatformFanFile();

@@ -96,8 +96,9 @@ class GPU {
         bool is_apu() {
             if (amdgpu)
                 return amdgpu->is_apu;
-            else
-                return false;
+            if (fdinfo)
+                return fdinfo->is_apu();
+            return false;
         }
 
         std::shared_ptr<Throttling> throttling() {

@@ -80,3 +80,8 @@ void GPU_fdinfo::main_thread()
                           [this]() { return stop_thread || paused; });
     }
 }
+
+bool GPU_fdinfo::is_apu() {
+    std::lock_guard<std::mutex> lock(metrics_mutex);
+    return gpu.get_is_apu();
+}
