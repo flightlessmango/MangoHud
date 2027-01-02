@@ -49,8 +49,7 @@ vkb::PhysicalDevice VkCtx::pick_device(vkb::Instance instance) {
         if (!drm.hasRender)
             continue;
 
-        if (renderer >= 0 &&
-            static_cast<int64_t>(drm.renderMinor) != renderer)
+        if (renderer >= 0 && static_cast<int64_t>(drm.renderMinor) != renderer)
             continue;
 
         renderer = drm.renderMinor;
@@ -64,9 +63,10 @@ vkb::PhysicalDevice VkCtx::pick_device(vkb::Instance instance) {
     return {};
 }
 
-void VkCtx::init(bool enableValidation = true) {
+void VkCtx::init(bool enableValidation) {
     vkb::InstanceBuilder ib;
-    ib.set_app_name("mangohud-server")
+    ib.set_headless()
+        .set_app_name("mangohud-server")
         .set_engine_name("MangoHud")
         .require_api_version(1, 3, 0);
 
@@ -76,29 +76,42 @@ void VkCtx::init(bool enableValidation = true) {
     }
 
     auto instRet = ib.build();
+    if (!instRet) {
+        SPDLOG_DEBUG("Vulkan instance unavailable: {}", instRet.error().message());
+        return;
+    }
     auto vkbInstance_ = instRet.value();
     instance = vkbInstance_.instance;
     debugMessenger = enableValidation ? vkbInstance_.debug_messenger : VK_NULL_HANDLE;
-    vkb::PhysicalDevice vkb_device;
-    vkb_device = pick_device(vkbInstance_);
+    auto vkb_device = pick_device(vkbInstance_);
     if (!vkb_device.physical_device && renderer >= 0) {
         renderer = -1;
         vkb_device = pick_device(vkbInstance_);
     }
 
-    if (!vkb_device.physical_device) {
-        SPDLOG_ERROR("can't find GPU, bailing");
-        std::abort();
-    }
+    if (!vkb_device.physical_device)
+        return;
 
     vkb::DeviceBuilder db{vkb_device};
-    auto vkbDevice_ = db.build().value();
+    auto device_result = db.build();
+    if (!device_result) {
+        SPDLOG_DEBUG("Vulkan device unavailable: {}", device_result.error().message());
+        return;
+    }
+
+    auto vkbDevice_ = device_result.value();
+    const auto queue = vkbDevice_.get_queue(vkb::QueueType::graphics);
+    const auto queue_index = vkbDevice_.get_queue_index(vkb::QueueType::graphics);
+    if (!queue || !queue_index) {
+        SPDLOG_DEBUG("Vulkan graphics queue unavailable");
+        vkb::destroy_device(vkbDevice_);
+        return;
+    }
+
     device = vkbDevice_.device;
     physicalDevice = vkbDevice_.physical_device;
-    auto gq = vkbDevice_.get_queue(vkb::QueueType::graphics);
-    graphicsQueue = gq.value();
-    auto gqfi = vkbDevice_.get_queue_index(vkb::QueueType::graphics);
-    graphicsQueueFamilyIndex = gqfi.value();
+    graphicsQueue = queue.value();
+    graphicsQueueFamilyIndex = queue_index.value();
 
     pfn_vkGetMemoryFdPropertiesKHR = (PFN_vkGetMemoryFdPropertiesKHR)vkGetDeviceProcAddr(device, "vkGetMemoryFdPropertiesKHR");
     pfn_vkGetSemaphoreFdKHR = (PFN_vkGetSemaphoreFdKHR)vkGetDeviceProcAddr(device, "vkGetSemaphoreFdKHR");
@@ -136,7 +149,8 @@ int VkCtx::phys_fd() {
     std::string path = "/dev/dri/renderD" + std::to_string(drm.renderMinor);
     printf("render path %s\n", path.c_str());
     phys_fd_ = unique_fd::adopt(open(path.c_str(), O_RDWR | O_CLOEXEC));
-    if (!phys_fd_) throw std::runtime_error("Failed to open " + path);
+    if (!phys_fd_)
+        SPDLOG_ERROR("Failed to open {}", path);
     return phys_fd_.get();
 }
 
