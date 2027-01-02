@@ -266,7 +266,7 @@ hud_table:
 
     - [ null,
         {value: [GPU, 0, CORE_CLOCK]},
-        {value: [GPU, 0, POWER]}
+        {value: [GPU, 0, POWER], precision: 0}
     ]
 
     - [ {text: CPU, color: "2e97cb"},
@@ -276,7 +276,7 @@ hud_table:
 
     - [ null,
         {value: [CPU, FREQ]},
-        {value: [CPU, POWER]}
+        {value: [CPU, POWER], precision: 0}
     ]
 
     - [ {text: VRAM, color: "ad64c1"},
@@ -290,7 +290,7 @@ hud_table:
     ]
 
     - [ {value: ENGINE_NAME, color: "eb5b5b"},
-        {value: FPS},
+        {value: FPS, precision: 0},
         {value: FRAMETIME}
     ]
 
