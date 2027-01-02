@@ -61,6 +61,7 @@ struct dmabuf {
 struct CtxRes {
     GLXContext glx_context = nullptr;
     EGLContext egl_context = EGL_NO_CONTEXT;
+    bool zink = false;
     std::optional<int64_t> render_minor;
     GLuint prog = 0;
     GLuint vao = 0;

@@ -286,8 +286,12 @@ std::shared_ptr<CtxRes> GLX::ctx()
         return {};
 
     auto res = contexts.fetch_or_add(&CtxRes::glx_context, context);
-    if (!res->render_minor)
-        res->render_minor = render_minor_for_uuid(device_uuid());
+    if (!res->render_minor && !res->zink) {
+        const auto* renderer = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
+        res->zink = renderer && std::strstr(renderer, "zink");
+        if (!res->zink)
+            res->render_minor = render_minor_for_uuid(device_uuid());
+    }
     return res;
 }
 

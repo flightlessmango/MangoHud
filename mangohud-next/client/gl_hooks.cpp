@@ -50,6 +50,20 @@ struct EGLDisplayInfo {
     std::pair<void*, EGLenum> native;
     Collection<CtxRes> contexts;
     std::optional<int64_t> render_minor;
+    std::optional<bool> zink;
+
+    bool is_zink() {
+        std::lock_guard lock(m);
+        if (!zink) {
+            static const auto driver_name = reinterpret_cast<PFNEGLGETDISPLAYDRIVERNAMEPROC>(
+                eglGetProcAddress("eglGetDisplayDriverName"));
+            const char* extensions = eglQueryString(dpy, EGL_EXTENSIONS);
+            const char* driver = driver_name && extensions && std::strstr(extensions, "EGL_MESA_query_driver")
+                ? driver_name(dpy) : nullptr;
+            zink = driver && std::strcmp(driver, "zink") == 0;
+        }
+        return *zink;
+    }
 
     int64_t renderer() {
         std::lock_guard lock(m);
@@ -144,6 +158,8 @@ static void register_egl_surface(EGLDisplay dpy, EGLSurface surf, void* native_w
         return;
 
     const auto display = get_egl_display(dpy);
+    if (display->is_zink())
+        return;
     auto [native_display, platform] = snapshot(display->native, display->m);
     if (platform == EGL_PLATFORM_X11_KHR) {
         auto window = platform_window ? *static_cast<Window*>(native_window)
@@ -172,13 +188,16 @@ static void register_egl_surface(EGLDisplay dpy, EGLSurface surf, void* native_w
 }
 
 static void mangohud(Display *dpy = nullptr, GLXDrawable drawable = 0) {
+    std::shared_ptr<CtxRes> ctx;
+    if (dpy && glXGetCurrentDisplay() == dpy && glXGetCurrentDrawable() == drawable) {
+        ctx = GLX::ctx();
+        if (ctx && ctx->zink)
+            return;
+    }
     auto api = dpy ? Backend::GLX : Backend::EGL;
     if (!ipc)
         ipc = std::make_shared<IPCClient>(api);
-    std::shared_ptr<CtxRes> ctx;
     if (dpy) {
-        if (glXGetCurrentDisplay() == dpy && glXGetCurrentDrawable() == drawable)
-            ctx = GLX::ctx();
         if (ctx)
             ipc->render_minor.store(*ctx->render_minor, std::memory_order_relaxed);
         ipc->hdr_status.store(HDR::State::Unknown, std::memory_order_relaxed);
@@ -204,7 +223,10 @@ static void mangohud(Display *dpy = nullptr, GLXDrawable drawable = 0) {
 }
 
 static void present_egl(EGLDisplay dpy, EGLSurface surf) {
-    update_egl_renderer(get_egl_display(dpy));
+    auto display = get_egl_display(dpy);
+    if (display->is_zink())
+        return;
+    update_egl_renderer(display);
     if (wayland && !ipc->inject_output()) {
         ipc->hdr_status.store(wayland_color_tracker.status(wayland->native_surface(surf)), std::memory_order_relaxed);
         ipc->add_to_queue(os_time_get_nano());
@@ -383,6 +405,7 @@ EXPORT_C_(EGLBoolean) eglTerminate(EGLDisplay dpy) {
         display->contexts.clear();
         std::lock_guard lock(display->m);
         display->render_minor.reset();
+        display->zink.reset();
     }
     reset_wayland();
 
