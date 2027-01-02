@@ -66,6 +66,7 @@ prepare() {
     "basu::"
   )
   local -a diff_files=(
+    "imgui-1.92.5::imgui-reset-gl-loader.patch"
     "vkroots::vkroots-queue-flags.patch"
     "vkroots::vkroots-inline.patch"
     "vkroots::vkroots-dispatch-cache.patch"

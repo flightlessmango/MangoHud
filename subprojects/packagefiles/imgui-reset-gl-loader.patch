@@ -1,0 +1,6 @@
+--- a/backends/imgui_impl_opengl3_loader.h
++++ b/backends/imgui_impl_opengl3_loader.h
+@@ -857,2 +857,3 @@ void imgl3wShutdown(void)
+     close_libgl();
++    imgl3wProcs = {};
+ }
