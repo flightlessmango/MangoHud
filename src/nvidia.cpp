@@ -91,13 +91,16 @@ void NVIDIA::get_instant_metrics_nvapi(struct gpu_metrics *metrics, struct overl
     if (!nvapi.available())
         return;
 
-    if (params->enabled[OVERLAY_PARAM_ENABLED_gpu_junction_temp] || (logger && logger->is_active()))
+    const auto logger = get_logger();
+    const bool log_active = logger && logger->is_active();
+
+    if (params->enabled[OVERLAY_PARAM_ENABLED_gpu_junction_temp] || log_active)
         metrics->junction_temp = nvapi.hotspot();
 
-    if (params->enabled[OVERLAY_PARAM_ENABLED_gpu_mem_temp] || (logger && logger->is_active()))
+    if (params->enabled[OVERLAY_PARAM_ENABLED_gpu_mem_temp] || log_active)
         metrics->memory_temp = nvapi.vram();
 
-    if (params->enabled[OVERLAY_PARAM_ENABLED_gpu_voltage] || (logger && logger->is_active()))
+    if (params->enabled[OVERLAY_PARAM_ENABLED_gpu_voltage] || log_active)
         metrics->voltage = nvapi.voltage();
 }
 
